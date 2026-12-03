@@ -16,6 +16,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Gymnast_Tool_Suite\Gymnast_Tool_Suite.csproj" />
+    <ProjectReference Include="..\Gymnast-Tool-Suite\Gymnast-Tool-Suite.csproj" />
   </ItemGroup>
 </Project>

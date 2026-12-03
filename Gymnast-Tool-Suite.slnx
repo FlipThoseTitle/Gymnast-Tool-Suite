@@ -1,11 +1,5 @@
 ﻿<Solution>
-  <Project Path="Gymnast_Tool_Suite.Android/Gymnast_Tool_Suite.Android.csproj">
-    <Deploy />
-  </Project>
-  <Project Path="Gymnast_Tool_Suite.Browser/Gymnast_Tool_Suite.Browser.csproj" />
-  <Project Path="Gymnast_Tool_Suite.Desktop/Gymnast_Tool_Suite.Desktop.csproj" />
-  <Project Path="Gymnast_Tool_Suite.iOS/Gymnast_Tool_Suite.iOS.csproj">
-    <Deploy />
-  </Project>
-  <Project Path="Gymnast_Tool_Suite/Gymnast_Tool_Suite.csproj" />
+  <Project Path="Gymnast-Tool-Suite.Browser/Gymnast-Tool-Suite.Browser.csproj" />
+  <Project Path="Gymnast-Tool-Suite.Desktop/Gymnast-Tool-Suite.Desktop.csproj" />
+  <Project Path="Gymnast-Tool-Suite/Gymnast-Tool-Suite.csproj" />
 </Solution>
