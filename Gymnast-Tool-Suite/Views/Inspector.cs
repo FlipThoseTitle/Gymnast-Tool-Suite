@@ -397,6 +397,7 @@ public partial class MainView
                         }
                     }
                     x[k] = s;
+                    if (k.StartsWith("LCC")) x.MacroOffset = default;
                     if (k.StartsWith("LCC") && x.F("NodesCount") >= 2)
                     {
                         var last = k == "LCC1" ? "LCC2" : "LCC1";
@@ -488,7 +489,7 @@ public partial class MainView
         {
             var group = selected.Union(model.Vertices(selected)).ToHashSet();
             foreach (var e in selected.Where(e => e.Type == "Capsule")) if (model.Index().TryGetValue(e["Edge"], out var link)) group.Add(link);
-            clipboard = model.Items.Where(group.Contains).Select(x => new Element { Name = x.Name, A = new(x.A) }).ToList();
+            clipboard = model.Items.Where(group.Contains).Select(x => new Element { Name = x.Name, A = new(x.A), MacroOffset = x.MacroOffset }).ToList();
             if (n == "Copy") return;
         }
         BeginEdit(); chain.Clear();
@@ -504,7 +505,7 @@ public partial class MainView
             selected.Clear();
             foreach (var x in clipboard)
             {
-                Element copy = new() { Name = map[x.Name], A = new(x.A) }; copy.Remap(map);
+                Element copy = new() { Name = map[x.Name], A = new(x.A), MacroOffset = x.MacroOffset }; copy.Remap(map);
                 if (copy.Point) copy.Position += V.UnitX * 10;
                 selected.Add(copy); part.Items.Add(copy);
             }

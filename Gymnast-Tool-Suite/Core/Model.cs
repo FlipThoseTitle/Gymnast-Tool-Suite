@@ -28,12 +28,43 @@ public class Element
         foreach (var key in A.Keys.Where(ObsoleteAttribute).ToArray()) A.Remove(key);
     }
     public static bool Reference(string k) => k is "Edge" or "Node" or "End1" or "End2" or "Node1" or "Node2" or "Node3" || k.StartsWith("ChildNode") || k.StartsWith("SubNode") && k != "SubNodesCount";
+    // An editor-only remainder keeps a dragged point movable when its children
+    // cannot span 3D space. XML imports always start with the supplied LCCs.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public V MacroOffset { get; set; }
+
+    internal void PlaceMacro(V target, ReadOnlySpan<V> children)
+    {
+        if (children.Length == 4)
+        {
+            // Four noncoplanar points can represent the edit in XML directly.
+            var a = children[0] - children[3];
+            var b = children[1] - children[3];
+            var c = children[2] - children[3];
+            var d = target - children[3];
+            float volume = V.Dot(a, V.Cross(b, c));
+            if (MathF.Abs(volume) > 1e-5f * a.Length() * b.Length() * c.Length())
+            {
+                float x = V.Dot(d, V.Cross(b, c)) / volume;
+                float y = V.Dot(a, V.Cross(d, c)) / volume;
+                float z = V.Dot(a, V.Cross(b, d)) / volume;
+                Set("LCC1", x); Set("LCC2", y); Set("LCC3", z); Set("LCC4", 1 - x - y - z);
+                MacroOffset = default;
+                return;
+            }
+        }
+        V weighted = default;
+        for (int i = 0; i < children.Length; i++) weighted += children[i] * F("LCC" + (i + 1));
+        MacroOffset = target - weighted;
+    }
+
     public void SetChildren(Element[] children)
     {
         if (children.Length > 4 || children.Distinct().Count() != children.Length ||
             children.Any(n => n == this || n.Type != "Node")) throw new InvalidDataException("Choose up to four different nodes.");
         foreach (var key in A.Keys.Where(k => k == "NodesCount" || k.StartsWith("ChildNode") || k.StartsWith("LCC")).ToArray())
             A.Remove(key);
+        MacroOffset = default;
         if (Type != "MacroNode") return;
         Set("NodesCount", children.Length);
         for (int i = 0; i < children.Length; i++)
@@ -41,6 +72,7 @@ public class Element
             this["ChildNode" + (i + 1)] = children[i].Name;
             Set("LCC" + (i + 1), 1f / children.Length);
         }
+        if (children.Length > 0) PlaceMacro(Position, children.Select(n => n.Position).ToArray());
     }
 
     public void Remap(Dictionary<string, string> map)
@@ -154,18 +186,13 @@ public class Model
         {
             foreach (var (key, offset) in p.Offsets) if (d.ContainsKey(key)) d[key] = anchor + offset;
         }
-        if (Items.Any(n => n.Type == "MacroNode"))
-        {
-            var keyed = frame < 0 ? null : Parts.Where(p => p.Keys.Count > 0)
-                .SelectMany(p => p.Nodes).Where(n => n.Type == "MacroNode").ToHashSet();
-            FollowChildren(d, keyed);
-        }
+        if (Items.Any(n => n.Type == "MacroNode")) FollowChildren(d);
         return d;
     }
 
-    // Use child displacement so a macro keeps its placement even with one
-    // child. An explicit drag or animation key takes priority for that point.
-    void FollowChildren(Dictionary<string, V> positions, HashSet<Element>? explicitPoints)
+    // Resolve across XML layers after sampling, independent of import order.
+    // Missing children leave the stored position intact until their layer loads.
+    void FollowChildren(Dictionary<string, V> positions, HashSet<Element>? moving = null)
     {
         var nodes = Items.Where(n => n.Point).ToDictionary(n => n.Name);
         HashSet<Element> visiting = [], resolved = [];
@@ -175,12 +202,22 @@ public class Model
             if (node.Type != "MacroNode" || resolved.Contains(node)) return point;
             if (visiting.Count > 512 || !visiting.Add(node))
                 throw new InvalidDataException("Invalid MacroNode chain at " + node.Name);
-            bool follow = explicitPoints?.Contains(node) != true && node.F("Fixed") == 0;
-            for (int i = 1; i <= node.F("NodesCount"); i++)
+            int count = (int)node.F("NodesCount");
+            bool placing = moving?.Contains(node) == true;
+            var children = placing ? new List<V>() : null;
+            V weighted = default;
+            int i = 1;
+            for (; i <= count; i++)
             {
-                if (!nodes.TryGetValue(node["ChildNode" + i], out var child)) { point = positions[node.Name]; break; }
-                V delta = Evaluate(child) - child.Position;
-                if (follow) point += delta * node.F("LCC" + i);
+                if (!nodes.TryGetValue(node["ChildNode" + i], out var child) || !node.A.ContainsKey("LCC" + i)) break;
+                V position = Evaluate(child);
+                weighted += position * node.F("LCC" + i);
+                children?.Add(position);
+            }
+            if (count > 0 && i > count)
+            {
+                if (placing) node.PlaceMacro(point, children!.ToArray());
+                else point = weighted + node.MacroOffset;
             }
             visiting.Remove(node);
             resolved.Add(node);
@@ -267,7 +304,7 @@ public class SceneData
         foreach (var m in s.Models)
         {
             foreach (var item in m.Items) item.RemoveObsoleteAttributes();
-            _ = m.Parts.First(); m.Index(); m.Positions();
+            _ = m.Parts.First(); m.Index(); m.Apply();
         }
         return s;
     }

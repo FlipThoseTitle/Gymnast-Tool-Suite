@@ -99,7 +99,7 @@ public static class Formats
             writer.Write(pose?.Flag??(byte)0);writer.Write(nodes.Length);
             var d=model.Positions(i);
             foreach(var e in nodes){
-                var v=pose?.Points.GetValueOrDefault(e.Name,d[e.Name])??d[e.Name];
+                var v = e.Type == "MacroNode" ? d[e.Name] : pose?.Points.GetValueOrDefault(e.Name,d[e.Name]) ?? d[e.Name];
                 writer.Write(v.X);writer.Write(v.Y);writer.Write(v.Z);
             }
         }
