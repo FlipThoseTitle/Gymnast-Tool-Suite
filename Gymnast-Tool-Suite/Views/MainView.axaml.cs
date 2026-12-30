@@ -128,6 +128,7 @@ public partial class MainView : UserControl
             timeline.Resize(); if (scene.Frame > scene.End) Seek(scene.End);
         }, () => { ResetPhysics(); timeline.Follow(); }, .2, 0, 100000, true, Record);
         ToolTip.SetTip(endLabel, "Drag to set the last frame");
+        InitializeIntervalControls();
         Transport.Children.AddRange([
             Icon("M0 0H2V10H0Z M3 5L11 0V10Z", "Previous frame (Left)", () => Run("Prev")),
             play,
@@ -135,6 +136,7 @@ public partial class MainView : UserControl
             loop, Divider(), endLabel, end, Divider(),
             Icon("M6 6A4.5 4.5 0 1 1 9 9L7 11H5V13H3V15H0V12Z M9 5A1.5 1.5 0 1 0 12 5A1.5 1.5 0 1 0 9 5Z",
                  "Fill missing keys or remove keys when all frames are keyed (I)", KeyPose, Brush.Parse("#007FC6")), auto,
+            ragdollButton, interpolationField, Divider(),
             Icon("M0 0H5V2H2V5H0Z M14 0H9V2H12V5H14Z M0 14H5V12H2V9H0Z M14 14H9V12H12V9H14Z", "Frame all (F)", Fit),
             Divider(), range]);
         AttachedToVisualTree += (_, _) =>
@@ -185,6 +187,7 @@ public partial class MainView : UserControl
     }
     internal void UpdateRange()
     {
+        SyncIntervalControls();
         range.Text = interval.Count == 0 ? "" : interval.Max() - interval.Min() + 1 == interval.Count ? $"Range  {interval.Min()}–{interval.Max()}  ({interval.Count})" : $"{interval.Count} frames selected";
     }
     internal void Refresh() => RefreshPanels(true);
@@ -262,6 +265,7 @@ public partial class MainView : UserControl
         previewBlend = 0;
         scrubTarget = null;
         scene.Frame = Math.Clamp(n, 0, scene.End);
+        if (interval.Count == 0) SyncIntervalControls();
         foreach (var m in scene.Models)
         {
             if (!sampled.TryGetValue(m, out var buffer)) sampled[m] = buffer = new();
@@ -278,9 +282,8 @@ public partial class MainView : UserControl
                         item.Position = buffer[item.Name] = Floor.Limit(item,buffer[item.Name],Contacts(m));
         }
         if (Playing) timeline.Follow();
-        if (selected.LastOrDefault() is { Point: true } node)
-            foreach (var (key, editor) in coordinates)
-                if (!editor.IsFocused && editor.Text != node[key]) editor.Text = node[key];
+        foreach (var (key, editor) in coordinates)
+            if (!editor.IsFocused) editor.Text = CommonValue(selected,key) ?? "";
         UpdateFrame();
     }
     internal void Stop()

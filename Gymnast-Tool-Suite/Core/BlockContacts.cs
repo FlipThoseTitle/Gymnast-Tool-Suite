@@ -36,7 +36,8 @@ internal sealed class BlockContacts
     public bool Any => boxes.Count != 0;
 
     public void Resolve(Dictionary<string,V> pose, Dictionary<string,V>? before = null,
-        Func<string,bool>? mobile = null, Func<Model,Dictionary<string,V>>? other = null)
+        Func<string,bool>? mobile = null, Func<Model,Dictionary<string,V>>? other = null,
+        int? translationAxis = null)
     {
         if (!Any) return;
         Dictionary<Model,Dictionary<string,V>> world = new() { [owner] = pose };
@@ -48,6 +49,17 @@ internal sealed class BlockContacts
 
         V Old(Model m,string name) => m == owner && before != null ? before.GetValueOrDefault(name,pose[name]) : world[m][name];
         bool Moves(Model m,string name) => m == owner && (mobile == null || mobile(name));
+        // A label drag has one degree of freedom. Move all selected points
+        // immediately so later shapes see the already corrected position.
+        var group = translationAxis.HasValue ? pose.Keys.Where(n => Moves(owner,n)).ToArray() : null;
+        void ShiftGroup(V push)
+        {
+            int axis = translationAxis!.Value;
+            if (Math.Abs(push[axis]) < 1e-7f) return;
+            V shift = default;
+            shift[axis] = push.LengthSquared()/push[axis];
+            foreach (var name in group!) pose[name] += shift;
+        }
         Span<V> last = stackalloc V[3], now = stackalloc V[3];
         for (int pass=0;pass<5;pass++)
         {
@@ -66,6 +78,11 @@ internal sealed class BlockContacts
                     last[0] = Old(target,box.Name)-Old(m,cube.Name);
                     V push = Contact(last[..1],now[..1],half+Blocks.Size(box)*.5f);
                     if (push == default) continue;
+                    if (group != null)
+                    {
+                        if (moveBox != moveOther) { ShiftGroup(moveBox ? -push : push); changed = true; }
+                        continue;
+                    }
                     changed = true;
                     if (moveBox && moveOther) push *= .5f;
                     if (moveOther) pose[box.Name] += push;
@@ -91,6 +108,11 @@ internal sealed class BlockContacts
                     }
                     V push = Contact(last[..names.Length],now[..names.Length],extent);
                     if (push == default) continue;
+                    if (group != null)
+                    {
+                        if (moveBox != movable) { ShiftGroup(moveBox ? -push : push); changed = true; }
+                        continue;
+                    }
                     changed = true;
                     if (moveBox && movable) push *= .5f;
                     if (moveBox) pose[cube.Name] -= push;

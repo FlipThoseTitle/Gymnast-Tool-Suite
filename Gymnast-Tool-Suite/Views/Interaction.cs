@@ -494,7 +494,6 @@ internal partial class Viewport
             {
                 edge = Add(type); edge["End1"] = first.Name; edge["End2"] = node.Name;
                 edge.Set("Length", V.Distance(first.Position, node.Position)); edge["Fixed"] = "0"; edge["Visible"] = edge["Collisible"] = "1";
-                if (type == "Muscle") { edge["Tension"] = edge["MinLength"] = "0"; edge["MaxLength"] = "100000"; }
             }
             if (ui.tool == "Capsule tool") Cap(edge);
         }

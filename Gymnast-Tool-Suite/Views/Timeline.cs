@@ -378,10 +378,10 @@ internal sealed class Timeline(MainView ui) : Surface
         {
             if (ui.part.Keys.Count > 0)
             {
-                Add("Select all keys", () => { ui.interval.Clear(); ui.interval.UnionWith(ui.part.Keys.Keys); ui.Draw(); });
-                Add("Delete all keys", () => ui.DeleteKeys(ui.part.Keys.Keys));
+                Add("Select All Keys", () => { ui.interval.Clear(); ui.interval.UnionWith(ui.part.Keys.Keys); ui.Draw(); });
+                Add("Delete All Keys", () => ui.DeleteKeys(ui.part.Keys.Keys));
             }
-            Add("Remove layer from timeline", () =>
+            Add("Remove Layer from Timeline", () =>
             {
                 ui.Record();
                 ui.part.Layer = false;
@@ -392,9 +392,7 @@ internal sealed class Timeline(MainView ui) : Surface
         else
         {
             var source = ui.part;
-            int end = ui.interval.Max();
-            var spans = ui.interval.Where(f => f != end || !ui.interval.Contains(f-1) || !source.Keys.ContainsKey(f))
-                .Select(source.LeftIndex).Where(i => i >= 0 && i+1 < source.Keys.Count).Distinct().ToArray();
+            var spans = ui.InterpolationSpans();
             if (spans.Length > 0)
             {
                 var options = new MenuItem { Header = "Interpolation" };
@@ -402,29 +400,24 @@ internal sealed class Timeline(MainView ui) : Surface
                 {
                     var choice = new MenuItem { Header = (spans.All(i => source.Keys.Values[i].Curve == curve) ? "✓  " : "    ") +
                         (curve == Interpolation.Bezier ? "Bézier" : curve.ToString()) };
-                    choice.Click += (_, _) =>
-                    {
-                        ui.Record();
-                        foreach (int i in spans) source.Keys.Values[i].Curve = curve;
-                        ui.Seek(ui.scene.Frame); ui.Refresh();
-                    };
+                    choice.Click += (_, _) => ui.SetInterpolation(curve);
                     options.Items.Add(choice);
                 }
                 menu.Items.Add(options);
             }
-            Add("Set ragdoll interval", () => ui.SetRagdoll(true));
-            Add("Clear ragdoll interval", () => ui.SetRagdoll(false));
+            Add("Set Ragdoll Interval", () => ui.SetRagdoll(true));
+            Add("Clear Ragdoll Interval", () => ui.SetRagdoll(false));
             menu.Items.Add(new Separator());
-            if (!ui.interval.All(ui.part.Keys.ContainsKey)) Add("Fill missing keys", () => ui.Run("Key"));
+            if (!ui.interval.All(ui.part.Keys.ContainsKey)) Add("Fill Missing Keys", () => ui.Run("Key"));
             if (ui.interval.Any(ui.part.Keys.ContainsKey))
             {
-                Add("Copy keys", () => EditKeys("Copy"));
-                Add("Cut keys", () => EditKeys("Cut"));
-                Add("Duplicate keys", () => EditKeys("Duplicate"));
-                Add("Delete selected keys", () => EditKeys("Delete"));
+                Add("Copy Keys", () => EditKeys("Copy"));
+                Add("Cut Keys", () => EditKeys("Cut"));
+                Add("Duplicate Keys", () => EditKeys("Duplicate"));
+                Add("Delete Selected Keys", () => EditKeys("Delete"));
             }
-            if (clipboard.Length > 0) Add("Paste keys at playhead", () => EditKeys("Paste"));
-            Add("Clear selection", () => { ui.interval.Clear(); ui.Draw(); });
+            if (clipboard.Length > 0) Add("Paste Keys at Playhead", () => EditKeys("Paste"));
+            Add("Clear Selection", () => { ui.interval.Clear(); ui.Draw(); });
         }
         menu.Open(this);
     }

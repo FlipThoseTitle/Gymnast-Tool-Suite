@@ -39,6 +39,7 @@ public partial class MainView
             "Select All" => "M1 5V1H5M11 1H15V5M1 11V15H5M11 15H15V11M5 5H11V11H5Z",
             "Create MacroNode" or "Figures only" => "M8 1L1 14H15Z M8 1V9L1 14M8 9L15 14",
             "Create CenterOfMass" => "M3 8A5 5 0 1 0 13 8A5 5 0 1 0 3 8M8 0V16M0 8H16",
+            "Create Muscle" => "M2 2H14V14H2Z M2 2L14 14M2 14L14 2",
             "Toggle visibility" => "M1 8Q8 -2 15 8Q8 18 1 8Z M6 8A2 2 0 1 0 10 8A2 2 0 1 0 6 8",
             "Preferences…" => "M1 4H4M7 4H15M4 2H7V6H4Z M1 12H9M12 12H15M9 10H12V14H9Z",
             "1 Window" => "M1 2H15V14H1Z",
@@ -73,6 +74,7 @@ public partial class MainView
                 if (o is not string n) { m.Items.Add(o); continue; }
                 if (n == "-") { m.Items.Add(new Separator()); continue; }
                 var child = new MenuItem { Header = n };
+                if (n == "Create Muscle") ToolTip.SetTip(child, "Connect every selected node pair without an existing edge or muscle.");
                 if (title != "Display") child.Icon = MenuIcon(n);
                 if (title is "Display" or "Window" or "Mode") { child.ToggleType = MenuItemToggleType.CheckBox; checks[n] = child; }
                 child.Click += (_, _) => Run(n); m.Items.Add(child);
@@ -80,7 +82,7 @@ public partial class MainView
             return m;
         }
         Menus.Items.Add(Menu("File", "New Scene", "Open…", "-", "Save", "Save as…", "-", Menu("Import", "Model…", "Add Into Model…", "Animation…"), Menu("Export", Menu("Model", "XML", "Active XML only", "OBJ", "FBX"), Menu("Animation", "Bin", "Bytes")), "-", "Quit"));
-        Menus.Items.Add(Menu("Edit", "Undo", "Redo", "-", "Cut", "Copy", "Paste", "Delete", "Duplicate", "Select All", "Toggle visibility", "-", "Create MacroNode", "Create CenterOfMass", "-", "Preferences…"));
+        Menus.Items.Add(Menu("Edit", "Undo", "Redo", "-", "Cut", "Copy", "Paste", "Delete", "Duplicate", "Select All", "Toggle visibility", "-", "Create Muscle", "Create MacroNode", "Create CenterOfMass", "-", "Preferences…"));
         Menus.Items.Add(Menu("Window", layouts)); Menus.Items.Add(Menu("Display", toggles)); Menus.Items.Add(Menu("Mode", filters));
         Menus.Items.Add(Menu("Help", "Keybinds"));
         var version = typeof(MainView).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0];

@@ -271,9 +271,9 @@ public partial class MainView
                     {
                         e.Handled = true;
                         var menu = new ContextMenu();
-                        var all = new MenuItem { Header = "Select " + group.Key.ToLowerInvariant() };
+                        var all = new MenuItem { Header = "Select " + group.Key };
                         all.Click += (_, _) => { sectionModifiers = default; SelectSection(); };
-                        var delete = new MenuItem { Header = "Delete " + group.Key.ToLowerInvariant() };
+                        var delete = new MenuItem { Header = "Delete " + group.Key };
                         delete.Click += (_, _) => { SelectGroup(m, group); Run("Delete"); };
                         menu.Items.Add(all); menu.Items.Add(delete); menu.Open(section);
                     };

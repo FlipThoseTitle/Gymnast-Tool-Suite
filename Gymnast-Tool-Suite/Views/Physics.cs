@@ -147,15 +147,6 @@ public partial class MainView
         foreach (var sim in simulations.Values) sim.Release(timestamp,scene.Ground);
     }
 
-    internal void SetRagdoll(bool enabled)
-    {
-        if (interval.Count == 0) return;
-        Record();
-        if (enabled) part.Ragdoll.UnionWith(interval);
-        else part.Ragdoll.ExceptWith(interval);
-        Refresh();
-    }
-
     readonly Dictionary<Model,HashSet<string>> contactCache = [];
     HashSet<string> Contacts(Model m) => contactCache.TryGetValue(m,out var set)
         ? set : contactCache[m] = Floor.Contacts(m.Items);

@@ -39,9 +39,8 @@ public partial class MainView
         "Visible" => "Show this element in the viewport. Press H to hide or show the selection.",
         "Collisible" => "Include this element in collision handling.",
         "Cloth" => "Simulate between animation tracks. Keys and interpolated spans control this point unless ragdoll is active.",
-        "Attenuation" => "Fraction of cloth velocity lost per 60 Hz tick, from 0 to 1.",
+        "Attenuation" => "Fraction of cloth velocity lost per 60 Hz tick outside ragdoll intervals.",
         "Length" => "Rest length in centimeters, used by both edges and muscles during ragdoll.",
-        "Tension" or "MinLength" or "MaxLength" => "Saved in XML. Vector's ragdoll solver uses Length for muscle constraints.",
         "NodesCount" => "Number of child nodes referenced by this element.",
         "End1" or "End2" => "Name of the node at this end of the connection.",
         "Node1" or "Node2" or "Node3" => "Name of the node at this triangle corner.",
@@ -120,26 +119,41 @@ public partial class MainView
         label.PointerCaptureLost += (_, _) => End();
     }
 
+    static string? CommonValue(IEnumerable<Element> items, string key)
+    {
+        string? first = null;
+        foreach (var item in items)
+        {
+            first ??= item[key];
+            if (first != item[key] &&
+                !(double.TryParse(first, NumberStyles.Float, CultureInfo.InvariantCulture, out var a) &&
+                  double.TryParse(item[key], NumberStyles.Float, CultureInfo.InvariantCulture, out var b) && a == b))
+                return null;
+        }
+        return first;
+    }
+
     internal void Inspect()
     {
         coordinates.Clear();
         Fields.Children.Clear();
-        var current = selected.LastOrDefault();
-        var masses = new NodeMass(selected);
-        bool shared = selected.Count > 1 && masses.Count > 0;
+        // A focus change can update selected before a text edit commits.
+        var targets = selected.ToHashSet();
+        var current = targets.LastOrDefault();
+        var masses = new NodeMass(targets);
+        bool batch = targets.Count > 1;
+        bool shared = batch && masses.Count > 0;
         var source = part;
         var owner = model;
         if (modelSelected) Fields.Children.Add(Caption(owner.Name + "   ·   Model", true));
-        else if (current != null)
-        {
-            var prefix = selected.Count > 1 ? selected.Count + " selected · Editing " : "";
-            Fields.Children.Add(Caption(prefix + current.Name + "   ·   " + current.Type, true));
-        }
+        else if (batch) Fields.Children.Add(Caption($"{targets.Count} selected   ·   Shared properties", true));
+        else if (current != null) Fields.Children.Add(Caption(current.Name + "   ·   " + current.Type, true));
 
-        void Field(string key, string text, Action<string>? set, string? title = null)
+        void Field(string key, string text, Action<string>? set, string? title = null, bool mixed = false, bool total = false)
         {
             bool mass = key == "Mass";
             bool axis = key is "X" or "Y" or "Z";
+            bool translate = batch && axis;
             var grid = new Grid { ColumnDefinitions = new("108,*") };
             var label = new Border
             {
@@ -150,20 +164,22 @@ public partial class MainView
             };
             var editor = new TextBox
             {
-                Text = text, IsReadOnly = set == null, BorderBrush = Brush.Parse("#B5BAC2"),
+                Text = mixed ? "" : text, PlaceholderText = mixed || batch && axis ? "Mixed" : null,
+                IsReadOnly = set == null, BorderBrush = Brush.Parse("#B5BAC2"),
                 Background = set == null ? Brush.Parse("#E9EBEE") : Brushes.White,
                 Foreground = set == null ? Brush.Parse("#353E4A") : Brushes.Black
             };
             if (axis) coordinates[key] = editor;
-            string help = mass && shared
+            string help = total
                 ? $"Combined kilograms of {masses.Count} selected nodes. Editing this total divides it equally among them."
                 : AttributeHelp(key);
             bool numeric = set != null && !Element.Reference(key) && key is not ("Name" or "Model" or "Source") &&
                 double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
             if (modelSelected && key == "Nodes") help = "All points in this model, including derived nodes.";
+            if (translate && set != null) help += "\nDrag the label to move the selection together. Type a coordinate to align all selected points.";
             string hint = help + (set == null ? "\nRead only." : numeric ? "\nEnter arithmetic such as 500 + 5, or drag the label horizontally. Hold Shift for fine adjustment." : "");
             ToolTip.SetTip(label, hint);
-            ToolTip.SetTip(editor, help + "\n" + text);
+            ToolTip.SetTip(editor, help + "\n" + (mixed ? "Mixed values. Enter a value to apply it to all selected objects." : text));
             Grid.SetColumn(editor, 1);
             grid.Children.Add(label);
             grid.Children.Add(editor);
@@ -173,7 +189,8 @@ public partial class MainView
             SelectionState? beforeSelection = null;
             void Commit(string before)
             {
-                if (axis && current?.Type != "Cube") CommitPose(source);
+                if (axis)
+                    foreach (var layer in owner.Parts.Where(p => p.Nodes.Any(targets.Contains))) CommitPose(layer);
                 if (scene.Save() != before) PushUndo(before, beforeSelection!);
                 Dispatcher.UIThread.Post(Refresh);
             }
@@ -185,11 +202,11 @@ public partial class MainView
             }
 
             bool confirmTotal = false;
-            editor.GotFocus += (_, _) => { Stop(); text = editor.Text ?? text; };
+            editor.GotFocus += (_, _) => { Stop(); text = editor.Text ?? ""; };
             editor.KeyDown += (_, e) =>
             {
                 if (e.Key == Key.Escape) editor.Text = text;
-                confirmTotal = mass && shared && e.Key == Key.Enter;
+                confirmTotal = total && e.Key == Key.Enter;
                 if (e.Key is Key.Enter or Key.Escape) cameras[0].Focus();
             };
             editor.LostFocus += (_, _) =>
@@ -204,27 +221,27 @@ public partial class MainView
                     if (numeric)
                     {
                         if (!Arithmetic.TryRead(input, out var result) ||
-                            key is "Rank" or "NodesCount" or "SubNodesCount" && result != Math.Truncate(result))
+                            key is "Rank" or "NodesCount" && result != Math.Truncate(result))
                             throw new InvalidDataException("Enter a valid number or arithmetic expression.");
                         editor.Text = input = result.ToString("R", CultureInfo.InvariantCulture);
                     }
                     var start = axis && barriers.ContainsKey(owner) ? owner.Items.Where(n => n.Point).ToDictionary(n => n,n => n.Position) : null;
                     set(input);
                     owner.Apply();
-                    if (axis) ClampEdit(owner,start,current);
+                    if (axis) ClampEdit(owner,start,batch ? null : current);
                     text = editor.Text ?? "";
                     Commit(old);
                 }
                 catch (Exception ex) { Revert(old, ex); }
             };
             if (!numeric || current == null) return;
-            bool whole = key is "NodesCount" or "Rank" or "SubNodesCount";
+            bool whole = key is "NodesCount" or "Rank";
             double step = whole ? .2 : mass || key.StartsWith("Margin") || key.StartsWith("LCC") ? .01 : .1;
-            bool positive = mass || key.StartsWith("Size") || key is "NodesCount" or "SubNodesCount" or "Radius1" or "Radius2" or "Length" or "MinLength" or "MaxLength";
+            bool positive = mass || key.StartsWith("Size") || key is "NodesCount" or "Radius1" or "Radius2" or "Length";
             string? beforeDrag = null;
             Dictionary<Element, V>? initial = null;
             DragNumber(label,
-                () => double.TryParse(editor.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : double.NaN,
+                () => translate ? 0 : double.TryParse(mixed ? current[key] : editor.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : double.NaN,
                 value =>
                 {
                     if (beforeDrag == null) return;
@@ -234,12 +251,17 @@ public partial class MainView
                         if (initial != null)
                             foreach (var (item, at) in initial)
                                 if (item.Position != at) item.Position = at;
-                        set(value.ToString("G10", CultureInfo.InvariantCulture));
-                        owner.Apply();
-                        if (axis) ClampEdit(owner,initial,current);
+                        if (translate)
+                            TranslateBatch(owner,targets,initial!,"XYZ".IndexOf(key),(float)value);
+                        else
+                        {
+                            set(value.ToString("G10", CultureInfo.InvariantCulture));
+                            owner.Apply();
+                            if (axis) ClampEdit(owner,initial,current);
+                        }
                         if (axis)
-                            foreach (var (name, field) in coordinates) field.Text = current[name];
-                        else editor.Text = mass ? masses.Display : current[key];
+                            foreach (var (name, field) in coordinates) field.Text = CommonValue(targets,name) ?? "";
+                        else editor.Text = total ? masses.Display : current[key];
                         Draw();
                     }
                     catch (Exception ex)
@@ -318,7 +340,7 @@ public partial class MainView
         }
 
         var x = current;
-        if (x.Type == "Cube")
+        if (targets.All(t => t.Type == "Cube"))
         {
             foreach (var group in new[] { "Position (cm)", "Dimensions (cm)" })
             {
@@ -331,11 +353,12 @@ public partial class MainView
                     {
                         if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) ||
                             !float.IsFinite(v) || size && v <= 0) throw new InvalidDataException("Dimensions must be positive.");
-                        x.Set(key,v);
-                        if (size) ClampEdit(owner,edited:x);
-                    }, axis.ToString());
+                        foreach (var cube in targets) cube.Set(key,v);
+                        if (size) foreach (var cube in targets) ClampEdit(owner,edited:cube);
+                    }, axis.ToString(), CommonValue(targets,key) == null);
                 }
             }
+            if (batch) return;
             var convert = Btn("Convert to XML mesh", () =>
             {
                 Record();
@@ -347,8 +370,8 @@ public partial class MainView
             Fields.Children.Add(convert);
             return;
         }
-        Field("Name", x.Name, s => owner.Rename(x, s));
-        if (x.Type is "Node" or "MacroNode")
+        if (!batch) Field("Name", x.Name, s => owner.Rename(x, s));
+        if (!batch && x.Type is ("Node" or "MacroNode"))
         {
             var types = new ComboBox { ItemsSource = new[] { "Node", "MacroNode" }, SelectedItem = x.Type,
                 HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = source.Anchor == null && !owner.Parts.Any(p => p.Anchor == x.Name) };
@@ -380,8 +403,10 @@ public partial class MainView
             }));
         }
         string[] flags = ["Fixed", "Visible", "Collisible", "Cloth"];
-        bool derived = source.Anchor != null;
-        bool locked = derived || x.F("Fixed") != 0 || owner.Items.Any(edge => edge.Type == "Edge" && edge.F("Fixed") != 0 && (edge["End1"] == x.Name || edge["End2"] == x.Name));
+        bool derived = owner.Parts.Any(p => p.Anchor != null && p.Nodes.Any(targets.Contains));
+        var names = targets.Select(t => t.Name).ToHashSet();
+        bool locked = derived || targets.Any(t => t.F("Fixed") != 0) || owner.Items.Any(edge =>
+            edge.Type == "Edge" && edge.F("Fixed") != 0 && (names.Contains(edge["End1"]) || names.Contains(edge["End2"])));
         string Group(string k) => k switch
         {
             "X" or "Y" or "Z" => "Position  (cm)" + (locked ? derived ? "   ·   Derived" : "   ·   Locked" : ""),
@@ -389,8 +414,19 @@ public partial class MainView
             "End1" or "End2" or "Node1" or "Node2" or "Node3" or "Edge" => "Connections",
             _ => "Properties"
         };
-        var keys = x.A.Keys.Where(k => k is not ("Type" or "Mass") && !Element.ObsoleteAttribute(k) && !(flags.Contains(k) && x[k] is "0" or "1")).ToList();
-        if (masses.Count != 0) keys.Add("Mass");
+        var toggles = flags.Where(k => targets.All(t => t[k] is "0" or "1")).ToArray();
+        bool ShowAttribute(string key)
+        {
+            if (key is "Type" or "Mass" || Element.ObsoleteAttribute(key) || toggles.Contains(key)) return false;
+            if (!batch) return true;
+            // Connections and child weights depend on each object's topology.
+            if (Element.Reference(key) || key is "NodesCount" || key.StartsWith("LCC")) return false;
+            return !flags.Contains(key) && targets.All(t => t.A.ContainsKey(key));
+        }
+        var keys = x.A.Keys.Where(ShowAttribute).ToList();
+        if (masses.Count == targets.Count) keys.Add("Mass");
+        if (batch && keys.Count == 0 && toggles.Length == 0)
+            Fields.Children.Add(new TextBlock { Text = "No shared editable properties.", Margin = new(5) });
         foreach (var section in keys.GroupBy(Group).OrderBy(group => group.Key.StartsWith("Position") ? 0 : group.Key == "Physics" ? 1 : 2))
         {
             Fields.Children.Add(Caption(section.Key));
@@ -398,10 +434,17 @@ public partial class MainView
             {
                 if (k == "Mass")
                 {
-                    Field("Mass", masses.Display, masses.Distribute, shared ? "Total mass (kg)" : "Mass (kg)");
+                    if (shared)
+                        Field("Mass", x["Mass"], value =>
+                        {
+                            if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var f) ||
+                                !float.IsFinite(f) || f < 0) throw new InvalidDataException("Enter a non-negative mass.");
+                            foreach (var item in targets) item.Set("Mass",f);
+                        }, "Mass each (kg)", CommonValue(targets,"Mass") == null);
+                    Field("Mass", masses.Display, masses.Distribute, shared ? "Total mass (kg)" : "Mass (kg)", total: shared);
                     if (shared) Fields.Children.Add(new TextBlock
                     {
-                        Text = $"Edits split the total equally across {masses.Count} nodes.",
+                        Text = $"Total mass is divided equally among {masses.Count} nodes when edited.",
                         Padding = new(5, 2), TextWrapping = TextWrapping.Wrap,
                         Background = Brush.Parse("#EAF2FF"), Foreground = Brush.Parse("#193E71")
                     });
@@ -409,7 +452,7 @@ public partial class MainView
                 }
                 var value = x[k];
                 bool axis = k is "X" or "Y" or "Z";
-                string title = k is "Length" or "MinLength" or "MaxLength" or "Radius1" or "Radius2" ? k + " (cm)" : k;
+                string title = k is "Length" or "Radius1" or "Radius2" ? k + " (cm)" : k;
                 Field(k, value, axis && locked || x.Type == "MacroNode" && (k == "NodesCount" || k.StartsWith("ChildNode")) ? null : s =>
                 {
                     if (Element.Reference(k))
@@ -422,29 +465,32 @@ public partial class MainView
                             f < 0 && k is "Length" or "Radius1" or "Radius2" or "NodesCount") throw new InvalidDataException("Invalid " + k);
                         if (axis)
                         {
-                            var p = x.Position;
-                            p["XYZ".IndexOf(k)] = f;
-                            owner.Transform([x], _ => p, true);
+                            owner.Transform(targets, p => { p["XYZ".IndexOf(k)] = f; return p; }, true);
                             return;
                         }
                     }
-                    x[k] = s;
+                    foreach (var item in targets) item[k] = s;
                     if (k.StartsWith("LCC")) x.MacroOffset = default;
                     if (k.StartsWith("LCC") && x.F("NodesCount") >= 2)
                     {
                         var last = k == "LCC1" ? "LCC2" : "LCC1";
                         x.Set(last, 1 - x.A.Keys.Where(a => a.StartsWith("LCC") && a != last).Sum(a => x.F(a)));
                     }
-                }, title);
+                }, title, CommonValue(targets,k) == null);
             }
         }
 
         Grid options = new() { ColumnDefinitions = new("*,*") };
         int i = 0;
-        foreach (string key in flags.Where(k => x[k] is "0" or "1"))
+        foreach (string key in toggles)
         {
-            bool state = x[key] == "1";
-            var toggle = Btn("", () => { Record(); x[key] = state ? "0" : "1"; Refresh(); });
+            var state = CommonValue(targets,key);
+            var toggle = Btn("", () =>
+            {
+                Record();
+                foreach (var item in targets) item[key] = state == "1" ? "0" : "1";
+                Refresh();
+            });
             toggle.HorizontalAlignment = HorizontalAlignment.Stretch;
             toggle.HorizontalContentAlignment = HorizontalAlignment.Left;
             toggle.Height = 21;
@@ -452,22 +498,31 @@ public partial class MainView
             var marker = new Border
             {
                 Width = 12, Height = 12, BorderBrush = Brush.Parse("#59616A"), BorderThickness = new(1),
-                Background = state ? Brush.Parse("#1C4C84") : Brushes.White,
-                Child = state ? new TextBlock { Text = "✓", Foreground = Brushes.White, FontSize = 10, FontWeight = FontWeight.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } : null
+                Background = state != "0" ? Brush.Parse("#1C4C84") : Brushes.White,
+                Child = state != "0" ? new TextBlock { Text = state == null ? "−" : "✓", Foreground = Brushes.White, FontSize = 10, FontWeight = FontWeight.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } : null
             };
             toggle.Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal, Spacing = 5,
                 Children = { marker, new TextBlock { Text = key, Foreground = Brushes.Black, VerticalAlignment = VerticalAlignment.Center } }
             };
-            ToolTip.SetTip(toggle, AttributeHelp(key) + "\n" + (state ? "On" : "Off"));
+            ToolTip.SetTip(toggle, AttributeHelp(key) + "\n" + (state switch
+            {
+                null => "Mixed. Click to enable for all selected objects.",
+                "1" => "On",
+                _ => "Off"
+            }));
             if (i % 2 == 0) options.RowDefinitions.Add(new RowDefinition(21, GridUnitType.Pixel));
             Grid.SetColumn(toggle, i % 2);
             Grid.SetRow(toggle, i / 2);
             options.Children.Add(toggle);
             i++;
         }
-        Fields.Children.Add(options);
+        if (toggles.Length > 0)
+        {
+            if (batch) Fields.Children.Insert(1,options);
+            else Fields.Children.Add(options);
+        }
         if (selected.Count == 1 && x.Type == "Node")
             foreach (var group in owner.Parts.Where(p => !p.Items.Contains(x) && p.Nodes.Any() && p.Nodes.All(n => n.Type == "Node") && p.Keys.Count == 0))
             {
@@ -478,6 +533,33 @@ public partial class MainView
                 }));
             }
     }
+    void TranslateBatch(Model owner, HashSet<Element> targets, Dictionary<Element,V> initial, int axis, float delta)
+    {
+        if (scene.Ground && axis == 1 && delta < 0)
+        {
+            var contacts = Contacts(owner);
+            foreach (var item in targets)
+                if (contacts.Contains(item.Name))
+                    delta = Math.Max(delta, Math.Min(0,Floor.Height(item)-initial[item].Y));
+        }
+        V offset = default;
+        offset[axis] = delta;
+        if (delta != 0 && barriers.TryGetValue(owner,out var world))
+        {
+            var group = targets.Select(t => t.Name).ToHashSet();
+            var start = initial.ToDictionary(p => p.Key.Name,p => p.Value);
+            var pose = new Dictionary<string,V>(start);
+            foreach (var name in group) pose[name] += offset;
+            world.Resolve(pose,start,group.Contains,translationAxis: axis);
+            var first = targets.First();
+            float end = pose[first.Name][axis];
+            float origin = initial[first][axis];
+            if (end != origin + delta)
+                offset[axis] = Math.Clamp(end-origin,Math.Min(0,delta),Math.Max(0,delta));
+        }
+        owner.Transform(targets, p => p + offset, true);
+    }
+
     static void RemoveElements(Model model, IEnumerable<Element> elements)
     {
         var gone = elements.Select(x => x.Name).ToHashSet(); int count;
@@ -496,6 +578,17 @@ public partial class MainView
         {
             Record();
             selectedSections.Clear(); selectedSources.Clear(); modelSelected = false; joint = null;
+        }
+        if (n == "Create Muscle")
+        {
+            var muscles = model.MissingMuscles(selected);
+            if (muscles.Count == 0) { show.Add("Muscles"); return; }
+            BeginEdit();
+            chain.Clear();
+            part.Items.AddRange(muscles);
+            show.Add("Muscles");
+            Refresh();
+            return;
         }
         if (n is "Create MacroNode" or "Create CenterOfMass")
         {

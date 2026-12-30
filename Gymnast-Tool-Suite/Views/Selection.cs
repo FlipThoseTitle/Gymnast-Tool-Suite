@@ -76,34 +76,34 @@ public partial class MainView
         }
         if (root)
         {
-            Add("Select model", () => SelectModel(m));
-            Add("Select all elements", () => SelectGroup(m, m.Items));
+            Add("Select Model", () => SelectModel(m));
+            Add("Select All Elements", () => SelectGroup(m, m.Items));
             Add("Add Into Model…", () => { FocusTarget(); Run("Add Into Model…"); });
             menu.Items.Add(new Separator());
-            Add("Delete model", () => DeleteModel(m));
+            Add("Delete Model", () => DeleteModel(m));
         }
         else if (!sceneMenu && item == null)
         {
-            Add("Select source", () => Activate(m, source, selectSource: true));
-            Add("Select all elements", () => SelectGroup(m, source.Items));
-            Add("Add to timeline", () => { FocusTarget(); Layer(source); });
-            Add("Import animation…", () => { FocusTarget(); Run("Animation…"); });
-            Add("Export source XML…", () => { FocusTarget(); Run("Active XML only"); });
+            Add("Select Source", () => Activate(m, source, selectSource: true));
+            Add("Select All Elements", () => SelectGroup(m, source.Items));
+            Add("Add to Timeline", () => { FocusTarget(); Layer(source); });
+            Add("Import Animation…", () => { FocusTarget(); Run("Animation…"); });
+            Add("Export Source XML…", () => { FocusTarget(); Run("Active XML only"); });
             menu.Items.Add(new Separator());
-            Add(selectedSources.Contains(source) && selectedSources.Count > 1 ? "Delete selected sources" : "Delete source", () => DeleteSource(m, source));
+            Add(selectedSources.Contains(source) && selectedSources.Count > 1 ? "Delete Selected Sources" : "Delete Source", () => DeleteSource(m, source));
         }
         else
         {
             if (item != null || selected.Count > 0)
             {
-                if (item?.Type == "CenterOfMass") Add("Select child nodes", () => SelectChildren(m, item, includeCenter: false));
+                if (item?.Type == "CenterOfMass") Add("Select Child Nodes", () => SelectChildren(m, item, includeCenter: false));
                 foreach (string name in new[] { "Cut", "Copy", "Duplicate", "Delete" })
                     Add(name, () => { FocusTarget(); Run(name); });
                 menu.Items.Add(new Separator());
             }
             if (clipboard.Count > 0) Add("Paste", () => { FocusTarget(); Run("Paste"); });
-            Add("Select all", () => SelectGroup(m, m.Items.Where(Allows)));
-            Add("Frame all", Fit);
+            Add("Select All", () => SelectGroup(m, m.Items.Where(Allows)));
+            Add("Frame All", Fit);
         }
         return menu;
     }

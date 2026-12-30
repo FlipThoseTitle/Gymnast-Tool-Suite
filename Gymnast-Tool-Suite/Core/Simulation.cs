@@ -60,6 +60,7 @@ internal sealed class Simulation
     readonly Element[] nodes;
     readonly record struct Link(int A, int B, float Length, float ShareA, V RestDirection);
     readonly Link[] links;
+    readonly int[] macroAnchors;
     readonly int pivot;
     readonly int[] helpers;
     BlockContacts? obstacles;
@@ -137,6 +138,8 @@ internal sealed class Simulation
                 distance > 1e-6f ? delta/distance : V.UnitX));
         }
         links = constraints.ToArray();
+        macroAnchors = links.SelectMany(link => new[] { link.A,link.B }).Distinct()
+            .Where(i => nodes[i].Type == "MacroNode").ToArray();
         velocity = new V[nodes.Length]; previous = new V[nodes.Length];
         mobile = new bool[nodes.Length]; wasDynamic = new bool[nodes.Length];
     }
@@ -210,13 +213,21 @@ internal sealed class Simulation
             else
             {
                 previous[i] = position[i];
-                float damping = clothLayer[i] != null ? Math.Clamp(n.F("Attenuation"),0,1)
+                float damping = !ragdoll && clothLayer[i] != null ? Math.Clamp(n.F("Attenuation"),0,1)
                     : n.Type == "Cube" ? .006f : 0;
                 velocity[i] *= MathF.Pow(1-damping,dt*60);
                 velocity[i].Y -= scene.Gravity*dt;
                 position[i] += velocity[i]*dt;
             }
             wasDynamic[i] = active;
+        }
+        // Cloth links must follow the simulated skeleton, even when their
+        // macro endpoint belongs to another animation layer.
+        if (ragdoll && macroAnchors.Length > 0)
+        {
+            for (int i=0;i<nodes.Length;i++) Display[nodes[i].Name] = position[i];
+            model.FollowChildren(Display);
+            foreach (int i in macroAnchors) position[i] = Display[nodes[i].Name];
         }
         // ModelLine.Iterative projects both endpoints about the same mass
         // center once per tick. A pinned endpoint keeps its share unapplied.

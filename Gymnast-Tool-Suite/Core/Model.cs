@@ -23,12 +23,14 @@ public class Element
     public float F(string key, float fallback = 0) => float.TryParse(this[key], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && float.IsFinite(v) ? v : fallback;
     public void Set(string k, float v) => this[k] = v.ToString("R", CultureInfo.InvariantCulture);
     [JsonIgnore] public V Position { get => new(F("X"), F("Y"), F("Z")); set { Set("X", value.X); Set("Y", value.Y); Set("Z", value.Z); } }
-    public static bool ObsoleteAttribute(string name) => name is "MC" or "PinFixed" or "Passive";
+    public static bool ObsoleteAttribute(string name) =>
+        name is "MC" or "PinFixed" or "Passive" or "WithSign" or "Tension" or "MinLength" or "MaxLength" ||
+        name.StartsWith("SubNode",StringComparison.Ordinal);
     public void RemoveObsoleteAttributes()
     {
         foreach (var key in A.Keys.Where(ObsoleteAttribute).ToArray()) A.Remove(key);
     }
-    public static bool Reference(string k) => k is "Edge" or "Node" or "End1" or "End2" or "Node1" or "Node2" or "Node3" || k.StartsWith("ChildNode") || k.StartsWith("SubNode") && k != "SubNodesCount";
+    public static bool Reference(string k) => k is "Edge" or "Node" or "End1" or "End2" or "Node1" or "Node2" or "Node3" || k.StartsWith("ChildNode");
     // An editor-only remainder keeps a dragged point movable when its children
     // cannot span 3D space. XML imports always start with the supplied LCCs.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -312,6 +314,35 @@ public class Model
         foreach (var e in selection) Add(e);
         return result;
     }
+
+    public List<Element> MissingMuscles(HashSet<Element> selection)
+    {
+        // Model order keeps the solver's link order independent of click order.
+        var nodes = Items.Where(e => e.Type == "Node" && selection.Contains(e)).ToArray();
+        if (nodes.Length < 2) throw new InvalidDataException("Select at least two regular nodes to create muscles.");
+        var connected = Items.Where(e => e.Type is "Edge" or "Muscle")
+            .Select(e => (e["End1"],e["End2"])).ToHashSet();
+        var names = Items.Select(e => e.Name).ToHashSet();
+        List<Element> muscles = [];
+        int next = 1;
+        for (int i = 0; i < nodes.Length; i++)
+            for (int j = i+1; j < nodes.Length; j++)
+            {
+                var a = nodes[i];
+                var b = nodes[j];
+                if (connected.Contains((a.Name,b.Name)) || connected.Contains((b.Name,a.Name))) continue;
+                string name;
+                do name = "Muscle-" + next++; while (!names.Add(name));
+                var link = Element.Create(name,"Muscle");
+                link["End1"] = a.Name;
+                link["End2"] = b.Name;
+                link.Set("Length",V.Distance(a.Position,b.Position));
+                link["Fixed"] = link["Collisible"] = "0";
+                link["Visible"] = "1";
+                muscles.Add(link);
+            }
+        return muscles;
+    }
     public void Transform(HashSet<Element> chosen, Func<V, V> transform, bool free, Element? pivot = null)
     {
         var idx = Index();
@@ -345,8 +376,7 @@ public class SceneData
 {
     public List<Model> Models { get; set; } = [new()];
     public int Frame { get; set; }
-    // Vector adds 0.4 units of displacement per 60 Hz physics tick.
-    public float Gravity { get; set; } = .4f * 60 * 60;
+    public float Gravity { get; set; } = 980;
     public bool Smooth { get; set; } = true;
     public bool Ground { get; set; } = true;
     public int End { get; set; } = 99;

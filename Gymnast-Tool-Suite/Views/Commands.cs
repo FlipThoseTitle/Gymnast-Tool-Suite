@@ -104,7 +104,8 @@ public partial class MainView
                             UpdateTitle();
                         }
                         break;
-                    case "Cut": case "Copy": case "Paste": case "Delete": case "Duplicate": case "Select All": case "Create MacroNode": case "Create CenterOfMass": Edit(n); break;
+                    case "Cut": case "Copy": case "Paste": case "Delete": case "Duplicate": case "Select All":
+                    case "Create Muscle": case "Create MacroNode": case "Create CenterOfMass": Edit(n); break;
                     default: await Files(n); break;
                 }
             Draw();
