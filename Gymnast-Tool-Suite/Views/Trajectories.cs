@@ -5,26 +5,38 @@ public partial class MainView
 {
     // A single pose evaluation supplies all selected paths, including attached and macro nodes.
     Dictionary<Element, V[]>? trails;
+    int[] trailSelection = [];
+    internal bool StartsTrail(int i) => i == 0 || trailSelection.Length > 0 && trailSelection[i] != trailSelection[i - 1] + 1;
     void ClearTrails() => trails = null;
     internal Dictionary<Element, V[]> Trails()
     {
         static bool VisibleNode(Element n) => n.Point && n.F("Visible", 1) != 0;
-        if (trails != null && trails.Count == selected.Count(VisibleNode) && trails.Keys.All(selected.Contains)) return trails;
+        if (trails != null && trails.Count == selected.Count(VisibleNode) && trails.Keys.All(selected.Contains)
+            && interval.Count == trailSelection.Length && trailSelection.All(interval.Contains)) return trails;
+        trailSelection = interval.Order().ToArray();
         trails = [];
         if (!selected.Any(VisibleNode)) return trails;
-        var frames = model.Parts.SelectMany(p => p.Keys.Keys).Distinct().Order().ToArray();
+        // A range can start or end between keys. Sample the actual selected poses.
+        var layers = model.Parts.Where(p => p.Keys.Count > 0).ToArray();
+        if (layers.Length == 0) return trails;
+        var frames = trailSelection.Length > 0 ? trailSelection : layers.SelectMany(p => p.Keys.Keys).Distinct().Order().ToArray();
         foreach (var node in selected.Where(VisibleNode)) trails[node] = new V[frames.Length];
         // Ordinary tracks in a single animated source already contain their final coordinates.
-        var layers = model.Parts.Where(p => p.Keys.Count > 0).ToArray();
         if (layers.Length == 1 && layers[0].Anchor == null &&
             trails.Keys.All(n => n.Type != "MacroNode" && layers[0].Items.Contains(n)))
         {
-            int index = 0;
-            foreach (var pose in layers[0].Keys.Values)
+            Dictionary<string, V> interpolated = [];
+            for (int i = 0; i < frames.Length; i++)
             {
+                var points = layers[0].Keys.GetValueOrDefault(frames[i])?.Points;
+                if (points == null)
+                {
+                    interpolated.Clear();
+                    layers[0].Sample(frames[i], interpolated);
+                    points = interpolated;
+                }
                 foreach (var (node, samples) in trails)
-                    samples[index] = pose.Points.TryGetValue(node.Name, out var value) ? value : node.Position;
-                index++;
+                    samples[i] = points.GetValueOrDefault(node.Name, node.Position);
             }
             return trails;
         }
@@ -60,19 +72,20 @@ internal partial class Viewport
                 foreach (var samples in data.Values)
                 {
                     if (samples.Length == 0) continue;
-                    var last = P(samples[0]);
-                    lines.BeginFigure(last, false);
+                    Point last = default;
                     for (int i = 0; i < samples.Length; i++)
                     {
                         var p = P(samples[i]);
-                        if (i > 0 && (i == samples.Length - 1 || ((Vector)(p - last)).Length >= .6))
-                        { lines.LineTo(p); last = p; }
-                        if (i % stride != 0 || p.X < 0 || p.Y < 0 || p.X > W || p.Y > H) continue;
+                        bool start = ui.StartsTrail(i);
+                        bool end = i == samples.Length - 1 || ui.StartsTrail(i + 1);
+                        if (start) lines.BeginFigure(last = p, false);
+                        else if (end || ((Vector)(p - last)).Length >= .6) lines.LineTo(last = p);
+                        if (end) lines.EndFigure(false);
+                        if ((!start && !end && i % stride != 0) || p.X < 0 || p.Y < 0 || p.X > W || p.Y > H) continue;
                         markers.BeginFigure(new(p.X - 1.6, p.Y), true);
                         markers.LineTo(new(p.X, p.Y - 1.6)); markers.LineTo(new(p.X + 1.6, p.Y));
                         markers.LineTo(new(p.X, p.Y + 1.6)); markers.EndFigure(true);
                     }
-                    lines.EndFigure(false);
                 }
             }
             // The projection is unchanged while the playhead advances. Rasterize

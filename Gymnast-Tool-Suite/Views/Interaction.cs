@@ -161,7 +161,11 @@ internal partial class Viewport
         if (modifiers.HasFlag(KeyModifiers.Control))
             zoom = Clamp(zoom * (float)Exp(-diff.Y * .01), .002f, 1000);
         else if (modifiers.HasFlag(KeyModifiers.Shift))
-            center -= Right * (float)diff.X / zoom - Up * (float)diff.Y / zoom;
+        {
+            V pan = Right * (float)diff.X / zoom - Up * (float)diff.Y / zoom;
+            center -= pan;
+            if (ui.FollowPoints != null) followOffset -= pan;
+        }
         else
         {
             yaw -= (float)diff.X * .008f;

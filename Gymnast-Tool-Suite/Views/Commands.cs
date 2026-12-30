@@ -23,6 +23,16 @@ public partial class MainView
         try
         {
             if (modes.Contains(n)) { tool = n; chain.Clear(); cameras[0].Focus(); }
+            else if (n == "Follow")
+            {
+                if (followTarget != null) followTarget = null;
+                else if (selected.Count == 1)
+                {
+                    followTarget = (model, selected.Single());
+                    foreach (var camera in cameras) camera.ResetFollowOffset();
+                }
+                else return;
+            }
             else if (filters.Contains(n)) filter = n;
             else if (layouts.Contains(n)) LayoutViews(1 << Array.IndexOf(layouts, n));
             else if (skins.Contains(n)) onion = Array.IndexOf(skins, n);

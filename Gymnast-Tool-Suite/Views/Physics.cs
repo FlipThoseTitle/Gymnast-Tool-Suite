@@ -133,7 +133,7 @@ public partial class MainView
             if (show.Contains("Angular Momentum") && sim.Display.Count > 0)
                 liveMotion[m] = (new(sim.Display), 60f / steps);
             else liveMotion.Remove(m);
-            for (int i=0;i<steps;i++) sim.Step(pose,scene.Frame,1f/60,scene);
+            for (int i=0;i<steps;i++) sim.Step(pose,scene.Frame,1f/60,scene,previewBlend > 0);
         }
         UpdateFrame();
     }

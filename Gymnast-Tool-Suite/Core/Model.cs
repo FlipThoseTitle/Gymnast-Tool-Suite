@@ -345,7 +345,8 @@ public class SceneData
 {
     public List<Model> Models { get; set; } = [new()];
     public int Frame { get; set; }
-    public float Gravity { get; set; } = 980;
+    // Vector adds 0.4 units of displacement per 60 Hz physics tick.
+    public float Gravity { get; set; } = .4f * 60 * 60;
     public bool Smooth { get; set; } = true;
     public bool Ground { get; set; } = true;
     public int End { get; set; } = 99;

@@ -13,6 +13,27 @@ public partial class MainView : UserControl
     internal Model model;
     internal Part part;
     internal HashSet<Element> selected = [];
+    // Keep the actual element independently of the current selection and its name.
+    (Model owner, Element item)? followTarget;
+    internal (Model owner, Element[] points)? FollowPoints { get; private set; }
+
+    void RefreshFollow()
+    {
+        FollowPoints = null;
+        if (followTarget is { } target)
+        {
+            if (scene.Models.Contains(target.owner) && target.owner.Items.Contains(target.item) &&
+                target.owner.Vertices([target.item]).ToArray() is { Length: > 0 } points)
+                FollowPoints = (target.owner, points);
+            else followTarget = null;
+        }
+        var button = buttons["Follow"];
+        button.IsEnabled = followTarget != null || selected.Count == 1;
+        ToolTip.SetTip(button, followTarget is { } current
+            ? $"Follow — {current.item.Name}\nClick to stop following."
+            : "Follow\nSelect one element to keep it in view.");
+    }
+
     internal Element? joint;
     internal V Pivot(HashSet<Element> points) => tool == "Rotate" && joint != null && points.Contains(joint)
         ? joint.Position : points.Aggregate(V.Zero, (sum, n) => sum + n.Position) / points.Count;
@@ -150,7 +171,8 @@ public partial class MainView : UserControl
     {
         sampled.Clear();
         renderIndexes.Clear();
-        bool Active(string n) => filter == n || show.Contains(n) || tool == n || skins[onion] == n || layouts[windows / 2] == n || n == "Onion Skin" && onion != 0;
+        RefreshFollow();
+        bool Active(string n) => n == "Follow" && followTarget != null || filter == n || show.Contains(n) || tool == n || skins[onion] == n || layouts[windows / 2] == n || n == "Onion Skin" && onion != 0;
         foreach (var (n, b) in buttons) b.Classes.Set("active", Active(n));
         foreach (var (n, b) in checks) b.IsChecked = Active(n);
         timeline.ReleaseGrid(); UpdateRange(); UpdateFrame();

@@ -47,7 +47,16 @@ public partial class MainView
         Stop();
         if (!(back ? undo : redo).TryPop(out var entry)) return;
         (back ? redo : undo).Push(new(entry.Data == null ? null : scene.Save(), CaptureSelection()));
-        if (entry.Data != null) Restore(SceneData.Read(entry.Data));
+        if (entry.Data != null)
+        {
+            var restored = SceneData.Read(entry.Data);
+            // History recreates the scene. Rebind the lock independently of selection.
+            if (followTarget is { } target &&
+                restored.Models.FirstOrDefault(m => m.Name == target.owner.Name) is { } owner &&
+                owner.Index().TryGetValue(target.item.Name, out var item))
+                followTarget = (owner, item);
+            Restore(restored);
+        }
 
         var state = entry.Selection;
         model = scene.Models[state.ModelIndex];

@@ -20,6 +20,8 @@ internal partial class Viewport : Surface
     readonly MainView ui;
     float yaw, pitch, zoom = 2;
     V center = new(0, 65, 0);
+    V followOffset;
+    internal void ResetFollowOffset() => followOffset = default;
     bool ortho;
     Point mouse = new(-100, -100);
     public Viewport(MainView owner, int i)
@@ -467,6 +469,17 @@ internal partial class Viewport : Surface
     {
         dpi = PixelRatio();
         int width = (int)Ceiling(W * dpi), height = (int)Ceiling(H * dpi);
+        if (rendered != ui.Revision)
+        {
+            models = ui.scene.Models.Select(m => (m, ui.RenderIndex(m), ui.Positions(m))).ToArray();
+            // Track the displayed pose, including playback subframes and physics.
+            // Keep the projection stable while manipulating a point with the mouse.
+            if (!drag && ui.FollowPoints is { } target)
+            {
+                var pose = models.First(x => x.model == target.owner).positions;
+                center = followOffset + target.points.Aggregate(V.Zero, (sum, p) => sum + pose[p.Name]) / target.points.Length;
+            }
+        }
         var next = (width, height, center, zoom, pitch, yaw, ortho);
         if (view != next)
         {
@@ -480,7 +493,6 @@ internal partial class Viewport : Surface
         // A camera move changes projections only. Scene edits and animation ticks advance Revision.
         if (rendered != ui.Revision)
         {
-            models = ui.scene.Models.Select(m => (m, ui.RenderIndex(m), ui.Positions(m))).ToArray();
             ClearPose();
             foreach (var (m, items, pos) in models)
             {
