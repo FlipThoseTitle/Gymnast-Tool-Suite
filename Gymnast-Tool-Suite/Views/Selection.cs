@@ -56,7 +56,7 @@ public partial class MainView
         {
             Add("Select model", () => SelectModel(m));
             Add("Select all elements", () => SelectGroup(m, m.Items));
-            Add("Merge into model…", () => { FocusTarget(); Run("Merge into model…"); });
+            Add("Add Into Model…", () => { FocusTarget(); Run("Add Into Model…"); });
             menu.Items.Add(new Separator());
             Add("Delete model", () => DeleteModel(m));
         }

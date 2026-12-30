@@ -1,9 +1,16 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  x:Class="Gymnast_Tool_Suite.Views.MainView" FontFamily="Segoe UI" FontSize="11" Foreground="#111111" Background="#ECECEC">
  <UserControl.Styles>
-  <Style Selector="MenuItem"><Setter Property="FontSize" Value="11"/><Setter Property="Padding" Value="6,1"/><Setter Property="MinHeight" Value="20"/></Style>
   <Style Selector="TextBox"><Setter Property="CornerRadius" Value="0"/><Setter Property="BorderThickness" Value="1,0,0,1"/><Setter Property="BorderBrush" Value="#CCCCCC"/></Style>
-  <Style Selector="StackPanel#Transport Button"><Setter Property="BorderBrush" Value="#B7B7B7"/><Setter Property="Background" Value="#F6F6F6"/></Style>
+  <Style Selector="StackPanel#Transport Button">
+   <Setter Property="BorderThickness" Value="0"/>
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="Width" Value="24"/>
+   <Setter Property="Height" Value="24"/>
+   <Setter Property="Padding" Value="0"/>
+   <Setter Property="HorizontalContentAlignment" Value="Center"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/>
+  </Style>
   <Style Selector="Button"><Setter Property="FontSize" Value="11"/><Setter Property="Background" Value="Transparent"/><Setter Property="Padding" Value="5,1"/><Setter Property="CornerRadius" Value="0"/><Setter Property="MinHeight" Value="20"/></Style>
   <Style Selector="Button.importAction">
    <Setter Property="HorizontalAlignment" Value="Stretch"/>
@@ -18,11 +25,9 @@
    <Setter Property="Background" Value="#DDEBFF"/>
    <Setter Property="BorderBrush" Value="#7096C6"/>
   </Style>
-  <Style Selector="Button.active"><Setter Property="Background" Value="#C5D9F5"/><Setter Property="BorderBrush" Value="#7297C8"/></Style>
-  <Style Selector="TextBox"><Setter Property="FontSize" Value="11"/><Setter Property="Padding" Value="4,1"/><Setter Property="MinHeight" Value="19"/></Style>
   <Style Selector="TextBlock.heading"><Setter Property="FontWeight" Value="Normal"/><Setter Property="Margin" Value="6,0"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
  </UserControl.Styles>
- <Grid RowDefinitions="22,32,*,4,148">
+ <Grid RowDefinitions="26,32,*,4,148">
   <DockPanel Background="#F2F2F2"><Menu Name="Menus" Background="Transparent"/></DockPanel>
   <Border Grid.Row="1" BorderBrush="#A1A1A1" BorderThickness="0,1">
    <Border.Background><LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%"><GradientStop Color="#FFFFFF" Offset="0"/><GradientStop Color="#D8D8D8" Offset="1"/></LinearGradientBrush></Border.Background>
@@ -32,7 +37,7 @@
    <Grid Name="Views" Background="#737373"/>
    <TextBlock Name="ControlHistory" IsVisible="False" IsHitTestVisible="False"
               HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,30,0,0"
-              FontSize="13" LineHeight="19" Foreground="Black" Background="#BCFFFFFF" Padding="2,0"/>
+              FontSize="13" FontWeight="Bold" LineHeight="19" Foreground="Black" Padding="2,0"/>
    <GridSplitter Grid.Column="1" Background="#EDEDED"/>
    <Grid Grid.Column="2" RowDefinitions="23,1.1*,4,23,25,*" Background="#E7E7E7">
     <Border HorizontalAlignment="Left" Background="White" BorderBrush="#999999" BorderThickness="1,1,1,0" Margin="1,2,0,0"><TextBlock Classes="heading" FontWeight="SemiBold" Text="Attributes"/></Border>

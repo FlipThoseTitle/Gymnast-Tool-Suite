@@ -1,0 +1,100 @@
+namespace Gymnast_Tool_Suite.Views;
+
+public partial class KeybindsWindow : Window
+{
+    static readonly (string Section, string Keys, string Action)[] bindings =
+    [
+        ("File", "Ctrl + N", "New scene"),
+        ("File", "Ctrl + O", "Open scene"),
+        ("File", "Ctrl + S", "Save"),
+        ("File", "Ctrl + Shift + S", "Save as"),
+        ("Edit", "Ctrl + Z", "Undo"),
+        ("Edit", "Ctrl + Y", "Redo"),
+        ("Edit", "Ctrl + Shift + Z", "Redo"),
+        ("Edit", "Ctrl + A", "Select all elements in the current mode"),
+        ("Edit", "Ctrl + C", "Copy selected elements"),
+        ("Edit", "Ctrl + X", "Cut selected elements"),
+        ("Edit", "Ctrl + V", "Paste elements"),
+        ("Edit", "Ctrl + D", "Duplicate selected elements"),
+        ("Edit", "Delete", "Delete selected elements or model"),
+        ("Edit", "H", "Hide or show selected elements"),
+        ("Tools", "Q", "Select"),
+        ("Tools", "Left drag", "With Select, drag an element to move it or its selection"),
+        ("Tools", "W", "Move"),
+        ("Tools", "E", "Rotate"),
+        ("Tools", "R", "Scale"),
+        ("Tools", "Enter / Esc", "Finish drawing and return to Select"),
+        ("Tools", "Shift + Click", "Redirect the active triangle edge"),
+        ("Tools", "Middle drag", "Drag anywhere to move (Select or Move), rotate freely (Rotate), or scale uniformly (Scale)"),
+        ("Tools", "Ctrl + Drag", "Bypass edge lengths with left or middle drag. Hold Ctrl before or during the drag."),
+        ("Tools", "Shift + Drag", "Fine adjustment on a numeric label"),
+        ("Tools", "Enter / Esc", "Apply or cancel an attribute edit"),
+        ("Viewport", "F", "Frame all"),
+        ("Viewport", "Right drag", "Orbit"),
+        ("Viewport", "Shift + Right drag", "Pan"),
+        ("Viewport", "Ctrl + Right drag", "Zoom"),
+        ("Viewport", "Wheel", "Zoom"),
+        ("Viewport", "Shift + Click", "Toggle an element in the selection"),
+        ("Viewport", "Left drag", "Box select from empty space"),
+        ("Viewport", "Shift + Left drag", "Extend a box selection"),
+        ("Viewport", "Double-click", "Select connected higher ranks or center of mass children"),
+        ("Viewport", "Right click", "Open the context menu"),
+        ("Timeline", "Space", "Play or pause"),
+        ("Timeline", "Left / Right", "Previous or next frame"),
+        ("Timeline", "I", "Fill missing keys or remove a fully keyed selection"),
+        ("Timeline", "Left drag", "Scrub the ruler or select a range on a layer"),
+        ("Timeline", "Shift + Click", "Toggle individual frames"),
+        ("Timeline", "Ctrl + Click", "Toggle individual frames"),
+        ("Timeline", "Middle drag", "Move selected keys"),
+        ("Timeline", "Ctrl + C", "Copy selected keys"),
+        ("Timeline", "Ctrl + X", "Cut selected keys"),
+        ("Timeline", "Ctrl + V", "Paste keys at the playhead"),
+        ("Timeline", "Ctrl + D", "Duplicate selected keys after the selection"),
+        ("Timeline", "Delete", "Delete selected keys"),
+        ("Timeline", "Right click", "Open layer or keyframe actions")
+    ];
+
+    public KeybindsWindow()
+    {
+        InitializeComponent();
+        Done.Click += (_, _) => Close();
+        Categories.ItemsSource = bindings.Select(b => b.Section).Distinct().Prepend("All").ToArray();
+        Categories.SelectionChanged += (_, _) => Populate();
+        Search.TextChanged += (_, _) => { Categories.SelectedIndex = 0; Populate(); };
+        Categories.SelectedIndex = 0;
+        Opened += (_, _) => Search.Focus();
+    }
+
+    void Populate()
+    {
+        Rows.Children.Clear();
+        Scroll.Offset = default;
+        string query = (Search.Text ?? "").Trim().Replace(" ", "");
+        foreach (var group in bindings.GroupBy(b => b.Section))
+        {
+            if (Categories.SelectedIndex > 0 && group.Key != Categories.SelectedItem as string) continue;
+            bool title = true;
+            foreach (var b in group)
+            {
+                if (!(b.Keys + " " + b.Action + " " + b.Section).Replace(" ", "").Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
+                if (title)
+                {
+                    Rows.Children.Add(new TextBlock { Text = group.Key, FontWeight = FontWeight.SemiBold,
+                        FontSize = 14, Foreground = Brush.Parse("#24466E"), Margin = new(6, 10, 0, 4) });
+                    title = false;
+                }
+                var keys = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+                foreach (var token in b.Keys.Split(" + "))
+                {
+                    if (keys.Children.Count != 0) keys.Children.Add(new TextBlock { Text = "+", VerticalAlignment = VerticalAlignment.Center });
+                    keys.Children.Add(new Border { Classes = { "key" }, Child = new TextBlock { Text = token, HorizontalAlignment = HorizontalAlignment.Center } });
+                }
+                var action = new TextBlock { Text = b.Action, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+                Grid.SetColumn(action, 1);
+                Rows.Children.Add(new Border { Classes = { "binding" }, Background = Brushes.Transparent, Padding = new(6, 3),
+                    Child = new Grid { ColumnDefinitions = new("164,*"), Children = { keys, action } } });
+            }
+        }
+        if (Rows.Children.Count == 0) Rows.Children.Add(new TextBlock { Text = "No matching keybinds.", Margin = new(6, 12) });
+    }
+}

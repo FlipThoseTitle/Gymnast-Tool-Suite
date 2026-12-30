@@ -21,7 +21,8 @@ internal sealed class DepthSurface : IDisposable
     internal readonly record struct Run(int Start, int End);
     bool mask, parallel, black, outline;
     float offsetX, offsetY;
-    float focal, scale, distance, shadowSlope;
+    float focal, scale, distance;
+    V? shadowSlope;
     V origin, right, up, forward;
     WriteableBitmap? bitmap;
     readonly List<(Model?, Element?)> objects = [];
@@ -46,14 +47,14 @@ internal sealed class DepthSurface : IDisposable
         offsetX += w * .5f - x - .5f; offsetY += h * .5f - y - .5f;
         focal = h * 1.45f; distance = focal / scale;
     }
-    public void BeginMask(int opacity, float? slope = null, bool capture = false)
+    public void BeginMask(int opacity, V? slope = null, bool capture = false)
     {
         Gpu?.Mask(opacity);
         remember = capture && Gpu == null;
         if (remember) { Array.Fill(rowStart, width); Array.Fill(rowEnd, -1); }
         // Mask IDs persist across frames. Only clear coverage on counter wrap.
         if (layer == int.MaxValue) { Array.Clear(stamp); layer = 0; }
-        mask = true; layer++; alpha = opacity; shadowSlope = slope ?? float.NaN;
+        mask = true; layer++; alpha = opacity; shadowSlope = slope;
     }
     public void Solid(bool overlay = false)
     {
@@ -170,7 +171,7 @@ internal sealed class DepthSurface : IDisposable
     }
     V View(V p)
     {
-        if (mask && !float.IsNaN(shadowSlope)) p = new(p.X + p.Y * shadowSlope, 0, p.Z);
+        if (mask && shadowSlope is V slope) p = new(p.X + p.Y * slope.X, 0, p.Z + p.Y * slope.Z);
         var d = p - origin;
         return new(V.Dot(d, right), -V.Dot(d, up), V.Dot(d, forward) + (parallel ? 0 : distance));
     }

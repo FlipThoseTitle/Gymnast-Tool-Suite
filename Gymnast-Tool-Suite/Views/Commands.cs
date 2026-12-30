@@ -32,7 +32,15 @@ public partial class MainView
                 if (n is "Nodes" or "Edges" or "Muscles" or "Triangle" or "Capsule")
                     foreach (var camera in cameras) camera.ResetGhosts();
                 if (!show.Add(n)) show.Remove(n);
-                if (n == "Show Control") ControlHistory.IsVisible = show.Contains(n);
+                if (n == "Show Control")
+                {
+                    ControlHistory.IsVisible = show.Contains(n);
+                    if (!ControlHistory.IsVisible)
+                    {
+                        shortcuts.Clear();
+                        ControlHistory.Text = "";
+                    }
+                }
                 else if (n == "Center of Mass") foreach (var camera in cameras.Take(windows)) camera.RevealGround();
             }
             else switch (n)
@@ -40,6 +48,13 @@ public partial class MainView
                     case "Delete" when modelSelected: DeleteModel(model); break;
                     case "Quit": Owner.Close(); break;
                     case "Fit": Fit(); break;
+                    case "Toggle visibility":
+                        if (selected.Count == 0) return;
+                        Record();
+                        string visible = selected.Any(x => x.F("Visible", 1) != 0) ? "0" : "1";
+                        foreach (var element in selected) element["Visible"] = visible;
+                        Refresh();
+                        return;
                     case "Key": KeyPose(); break;
                     case "Play": Play(); break;
                     case "Prev": Stop(); Seek(scene.Frame - 1); timeline.Follow(); break;
@@ -49,15 +64,22 @@ public partial class MainView
                         Stop(); var stack = n == "Undo" ? undo : redo;
                         if (stack.Count > 0) { (stack == undo ? redo : undo).Push(scene.Save()); Restore(SceneData.Read(stack.Pop())); }
                         break;
-                    case "GitHub": case "Check for Updates…": await Owner.Launcher.LaunchUriAsync(new Uri(link + (n == "GitHub" ? "" : "/releases/latest"))); break;
+                    case "GitHub":
+                        if (await Dialog("GitHub", $"Open the Gymnast Tool Suite GitHub page in your browser?\n\n{link}", "Open"))
+                            await Owner.Launcher.LaunchUriAsync(new Uri(link));
+                        break;
+                    case "Check for Updates…":
+                        await Owner.Launcher.LaunchUriAsync(new Uri(link + "/releases/latest"));
+                        break;
+                    case "Keybinds": await new KeybindsWindow().ShowDialog(Owner); break;
                     case "Credits": await Dialog(n, "Gymnast Tool Suite · FlipThoseTitle\nBuilt with Avalonia and AssimpNetter.\nVector and Shadow Fight 2 are games by Nekki."); break;
                     case "Preferences…":
                         Stop();
-                        var settings = new PreferencesWindow(scene.Fps, angle, cameras[0].Renderer);
-                        double original = angle;
-                        settings.Preview = value => { angle = value; Draw(); };
+                        var settings = new PreferencesWindow(scene.Fps, sun, cameras[0].Renderer);
+                        var original = sun;
+                        settings.Preview = value => { sun = value; UpdateFrame(); };
                         bool applied = await settings.ShowDialog<bool>(Owner);
-                        angle = applied ? settings.Angle : original;
+                        sun = applied ? settings.Direction : original;
                         if (applied && scene.Fps != settings.Fps)
                         {
                             Record();
@@ -75,12 +97,25 @@ public partial class MainView
     async Task Files(string n)
     {
         Stop(); var storage = Owner.StorageProvider;
-        bool open = n is "Open…" or "Model…" or "Merge into model…" or "Animation…";
-        string ext = n switch { "Model…" or "Merge into model…" => "xml;obj;fbx", "Animation…" => "bin;bytes", "New Scene" or "Save" or "Save as…" or "Open…" => "gts", "Active XML only" => "xml", _ => n.ToLowerInvariant() };
-        var type = new FilePickerFileType(ext == "gts" ? "Gymnast Tool Suite" : ext.ToUpperInvariant()) { Patterns = ext.Split(';').Select(x => "*." + x).ToArray() };
+        bool open = n is "Open…" or "Model…" or "Add Into Model…" or "Animation…";
+        string ext = n switch { "Model…" or "Add Into Model…" => "xml;obj;fbx", "Animation…" => "bin;bytes", "New Scene" or "Save" or "Save as…" or "Open…" => "gts", "Active XML only" => "xml", _ => n.ToLowerInvariant() };
+        static FilePickerFileType Filter(string label, params string[] extensions) =>
+            new(label) { Patterns = extensions.Select(x => "*." + x).ToArray() };
+        var extensions = ext.Split(';');
+        var type = Filter(ext switch
+        {
+            "gts" => "Gymnast Tool Suite",
+            "xml;obj;fbx" => "Model files",
+            "bin;bytes" => "Animation files",
+            _ => ext.ToUpperInvariant()
+        }, extensions);
+        List<FilePickerFileType> filters = [type];
+        if (extensions.Length > 1)
+            foreach (var extension in extensions)
+                filters.Add(Filter(extension.ToUpperInvariant(), extension));
         string? path = null;
         if (n is "New Scene" or "Open…" && !await Confirm()) return;
-        if (open) path = (await storage.OpenFilePickerAsync(new() { Title = n, FileTypeFilter = [type], AllowMultiple = false })).FirstOrDefault()?.TryGetLocalPath();
+        if (open) path = (await storage.OpenFilePickerAsync(new() { Title = n, FileTypeFilter = filters, AllowMultiple = false })).FirstOrDefault()?.TryGetLocalPath();
         else if (n != "New Scene") path = n == "Save" && file != null ? file : (await storage.SaveFilePickerAsync(new() { Title = n, DefaultExtension = ext, FileTypeChoices = [type], SuggestedFileName = Path.GetFileNameWithoutExtension(ext == "gts" ? file ?? "Untitled" : part.Name) + "." + ext }))?.TryGetLocalPath();
         if (path == null && n != "New Scene") return;
         if (n is "New Scene" or "Open…")
@@ -88,7 +123,7 @@ public partial class MainView
             var data = path == null ? new SceneData() : SceneData.Read(File.ReadAllText(path));
             file = path; undo.Clear(); redo.Clear(); Restore(data); saved = scene.Save(); Fit();
         }
-        else if (n is "Model…" or "Merge into model…")
+        else if (n is "Model…" or "Add Into Model…")
         {
             var p = Formats.Load(path!); var m = model;
             bool empty = !m.Items.Any() && m.Parts.Count == 1 && !part.Layer;

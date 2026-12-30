@@ -31,7 +31,9 @@ public partial class MainView
                 bool active = key == targetKey || key is Element element && selected.Contains(element);
                 bool last = key == focus;
                 row.Background = last ? focusedRow : active ? selectedRow : key == part && focus != null ? activePart : normal;
-                row.Classes.Set("active", active);
+                row.Classes.Set("selectedRow", active);
+                row.Classes.Set("focusedRow", last);
+                row.Classes.Set("sourceRow", key == part && focus != null);
                 if (key is not Element) continue;
                 row.FontWeight = active ? FontWeight.SemiBold : FontWeight.Normal;
                 row.BorderThickness = last ? new(2, 1, 1, 1) : new(0, 0, 0, 1);
@@ -66,6 +68,8 @@ public partial class MainView
             if (key != null) visibleRows[key] = (b, normal);
             b.Background = active ? selectedRow : normal;
             var name = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            // Reserve the disclosure arrow column even for leaf rows.
+            name.Margin = new(16, 0, 0, 0);
             if (collapsed is bool closed)
             {
                 var arrow = new Avalonia.Controls.Shapes.Path
@@ -76,11 +80,10 @@ public partial class MainView
                     VerticalAlignment = VerticalAlignment.Center
                 };
                 g.Children.Add(arrow);
-                name.Margin = new(16, 0, 0, 0);
             }
             var badge = new TextBlock { Text = suffix, Foreground = Brush.Parse("#36415A"), Margin = new(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(badge, 1); g.Children.Add(name); g.Children.Add(badge); b.Content = g;
-            b.Classes.Set("active", active); ToolTip.SetTip(b, text + "  " + suffix);
+            b.Classes.Set("selectedRow", active); ToolTip.SetTip(b, text + "  " + suffix);
             if (level <= 1 || active) b.FontWeight = FontWeight.SemiBold;
             Tree.Children.Add(b); return b;
         }
@@ -104,7 +107,7 @@ public partial class MainView
                 var b = Row(1, p.Name, p.Layer ? "◆ Layer" : "", () => { if (arrow) Toggle(p); else { folded.Remove(p); Activate(m, p); } }, p == part && focus == null && !modelSelected, p, hidden);
                 b.ContextRequested += (_, e) => { e.Handled = true; Actions(m, p).Open(b); };
                 if (p == part && focus == null && !modelSelected) target = b;
-                if (p == part && focus != null) { b.Background = Brush.Parse("#E3EEFD"); b.FontWeight = FontWeight.SemiBold; }
+                if (p == part && focus != null) { b.Classes.Add("sourceRow"); b.Background = activePart; b.FontWeight = FontWeight.SemiBold; }
                 ToolTip.SetTip(b, m.Name + " / " + p.Name + "  ·  Drag to timeline");
                 b.AddHandler(PointerPressedEvent, (_, e) => arrow = e.GetPosition(b).X < 36, Avalonia.Interactivity.RoutingStrategies.Tunnel);
                 b.AddHandler(PointerReleasedEvent, (_, e) =>
@@ -137,8 +140,8 @@ public partial class MainView
                         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
                         if (item == focus)
                         {
-                            target = row; row.BorderBrush = Brush.Parse("#214E91");
-                            row.BorderThickness = new(2, 1, 1, 1); row.Background = Brush.Parse("#98BEF2");
+                            target = row; row.Classes.Add("focusedRow"); row.BorderBrush = focusedBorder;
+                            row.BorderThickness = new(2, 1, 1, 1); row.Background = focusedRow;
                         }
                     }
                 }

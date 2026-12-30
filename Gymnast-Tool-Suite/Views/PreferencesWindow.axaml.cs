@@ -2,27 +2,65 @@ namespace Gymnast_Tool_Suite.Views;
 
 public partial class PreferencesWindow : Window
 {
-    internal Action<double>? Preview { get; set; }
-    internal int Fps => (int)Speed.Value!.Value;
-    internal double Angle => (double)Shadow.Value!.Value;
+    internal Action<SunDirection>? Preview { get; set; }
+    internal int Fps { get; private set; }
+    internal SunDirection Direction { get; private set; }
+    bool syncing;
 
     public PreferencesWindow() => InitializeComponent();
 
-    internal PreferencesWindow(int fps, double angle, string renderer) : this()
+    internal PreferencesWindow(int fps, SunDirection direction, string renderer) : this()
     {
-        Speed.Value = fps;
-        Shadow.Value = (decimal)angle;
+        Speed.Text = fps.ToString();
         Device.Text = renderer;
-        Shadow.ValueChanged += (_, _) =>
-        {
-            if (Shadow.Value is >= -80 and <= 80) Preview?.Invoke(Angle);
-        };
+        SetLight(direction);
+        Sphere.Changed = SetLight;
+        ResetLight.Click += (_, _) => SetLight(default);
+        Shadow.TextChanged += (_, _) => ReadLight();
+        Heading.TextChanged += (_, _) => ReadLight();
         CancelButton.Click += (_, _) => Close(false);
         ApplyButton.Click += (_, _) =>
         {
-            if (Speed.Value is not (>= 1 and <= 240) || Speed.Value != Fps) { Speed.Focus(); return; }
-            if (Shadow.Value is not (>= -80 and <= 80)) { Shadow.Focus(); return; }
+            if (!int.TryParse(Speed.Text, out int rate) || rate is < 1 or > 240)
+            {
+                Error.Text = "Enter a whole frame rate from 1 to 240.";
+                Error.IsVisible = true;
+                Speed.Focus();
+                return;
+            }
+            if (!ReadLight())
+            {
+                Error.Text = "Enter a tilt from 0° to 80° and a heading from 0° to 360°.";
+                Error.IsVisible = true;
+                return;
+            }
+            Fps = rate;
             Close(true);
         };
+    }
+
+    bool ReadLight()
+    {
+        if (syncing || !double.TryParse(Shadow.Text, out var tilt) || tilt is not (>= 0 and <= 80)
+            || !double.TryParse(Heading.Text, out var heading) || heading is not (>= 0 and <= 360)) return false;
+        if (Direction != new SunDirection(tilt, heading)) SetLight(new(tilt, heading), false);
+        return true;
+    }
+
+    void SetLight(SunDirection direction) => SetLight(direction, true);
+
+    void SetLight(SunDirection direction, bool updateFields)
+    {
+        Direction = direction;
+        Error.IsVisible = false;
+        Sphere.Set(direction);
+        if (updateFields)
+        {
+            syncing = true;
+            Shadow.Text = direction.Tilt.ToString();
+            Heading.Text = direction.Heading.ToString();
+            syncing = false;
+        }
+        Preview?.Invoke(direction);
     }
 }

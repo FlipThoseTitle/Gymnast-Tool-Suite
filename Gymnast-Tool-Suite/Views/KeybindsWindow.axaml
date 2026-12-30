@@ -1,0 +1,34 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Gymnast_Tool_Suite.Views.KeybindsWindow" Title="Keybinds"
+        Width="684" Height="496" MinWidth="530" MinHeight="320" FontSize="12"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner" Background="#F1F2F4">
+  <Window.Styles>
+    <Style Selector="Border.key">
+      <Setter Property="Background" Value="#F3F5F8"/>
+      <Setter Property="BorderBrush" Value="#A8B1BE"/>
+      <Setter Property="BorderThickness" Value="1,1,1,2"/>
+      <Setter Property="Padding" Value="6,1"/>
+      <Setter Property="MinWidth" Value="22"/>
+      <Setter Property="CornerRadius" Value="3"/>
+    </Style>
+    <Style Selector="Border.binding:pointerover"><Setter Property="Background" Value="#E4EFFF"/></Style>
+    <Style Selector="ListBoxItem"><Setter Property="MinHeight" Value="28"/><Setter Property="Padding" Value="8,4"/></Style>
+  </Window.Styles>
+  <Grid RowDefinitions="*,46">
+    <Grid ColumnDefinitions="162,*">
+      <Grid RowDefinitions="Auto,*" Margin="7">
+        <TextBox Name="Search" PlaceholderText="Search keybinds…" Margin="0,0,0,6"/>
+        <ListBox Name="Categories" Grid.Row="1" Background="Transparent" BorderThickness="0"/>
+      </Grid>
+      <Border Grid.Column="1" BorderBrush="#B9C0CA" BorderThickness="1,0,0,0" Background="White">
+        <ScrollViewer Name="Scroll" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Name="Rows" Margin="12,4,18,12"/>
+        </ScrollViewer>
+      </Border>
+    </Grid>
+    <Border Grid.Row="1" BorderBrush="#B9C0CA" BorderThickness="0,1,0,0" Padding="12,7">
+      <Button Name="Done" IsCancel="True" HorizontalAlignment="Right" VerticalContentAlignment="Center"
+              HorizontalContentAlignment="Center" Padding="0" Width="84" Height="28" Content="Close"/>
+    </Border>
+  </Grid>
+</Window>

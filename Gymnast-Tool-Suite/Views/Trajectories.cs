@@ -8,11 +8,12 @@ public partial class MainView
     void ClearTrails() => trails = null;
     internal Dictionary<Element, V[]> Trails()
     {
-        if (trails != null && trails.Count == selected.Count(n => n.Point) && trails.Keys.All(selected.Contains)) return trails;
+        static bool VisibleNode(Element n) => n.Point && n.F("Visible", 1) != 0;
+        if (trails != null && trails.Count == selected.Count(VisibleNode) && trails.Keys.All(selected.Contains)) return trails;
         trails = [];
-        if (!selected.Any(n => n.Point)) return trails;
+        if (!selected.Any(VisibleNode)) return trails;
         var frames = model.Parts.SelectMany(p => p.Keys.Keys).Distinct().Order().ToArray();
-        foreach (var node in selected.Where(n => n.Point)) trails[node] = new V[frames.Length];
+        foreach (var node in selected.Where(VisibleNode)) trails[node] = new V[frames.Length];
         // Ordinary tracks in a single animated source already contain their final coordinates.
         var layers = model.Parts.Where(p => p.Keys.Count > 0).ToArray();
         if (layers.Length == 1 && layers[0].Anchor == null &&

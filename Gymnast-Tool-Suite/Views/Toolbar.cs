@@ -25,7 +25,7 @@ public partial class MainView
             "Import" => "M8 1V11M4 7L8 11L12 7M2 10V14H14V10",
             "Export" => "M8 11V1M4 5L8 1L12 5M2 10V14H14V10",
             "Model" or "Model…" or "OBJ" or "FBX" => "M1 4L8 1L15 4V12L8 15L1 12Z M1 4L8 7L15 4M8 7V15",
-            "Merge into model…" => "M2 2H12V7M2 2V12H7M7 7H15V15H7Z M11 9V13M9 11H13",
+            "Add Into Model…" => "M2 2H12V7M2 2V12H7M7 7H15V15H7Z M11 9V13M9 11H13",
             "Animation" or "Animation…" or "Bin" or "Bytes" => "M1 2H15V14H1Z M6 5L11 8L6 11Z",
             "XML" or "Active XML only" => "M5 4L1 8L5 12M11 4L15 8L11 12M10 2L6 14",
             "Quit" => "M7 2H2V14H7M6 8H15M11 4L15 8L11 12",
@@ -39,6 +39,7 @@ public partial class MainView
             "Select All" => "M1 5V1H5M11 1H15V5M1 11V15H5M11 15H15V11M5 5H11V11H5Z",
             "Create MacroNode" or "Figures only" => "M8 1L1 14H15Z M8 1V9L1 14M8 9L15 14",
             "Create CenterOfMass" => "M3 8A5 5 0 1 0 13 8A5 5 0 1 0 3 8M8 0V16M0 8H16",
+            "Toggle visibility" => "M1 8Q8 -2 15 8Q8 18 1 8Z M6 8A2 2 0 1 0 10 8A2 2 0 1 0 6 8",
             "Preferences…" => "M1 4H4M7 4H15M4 2H7V6H4Z M1 12H9M12 12H15M9 10H12V14H9Z",
             "1 Window" => "M1 2H15V14H1Z",
             "2 Windows" => "M1 2H15V14H1Z M8 2V14",
@@ -46,6 +47,7 @@ public partial class MainView
             "Free selection" => "M2 1L6 14L9 9L14 7Z",
             "Nodes only" => "M3 8A5 5 0 1 0 13 8A5 5 0 1 0 3 8",
             "Edges only" => "M5 11L11 5M5 12A2 2 0 1 0 5 13Z M11 3A2 2 0 1 1 11 4Z",
+            "Keybinds" => "M1 3H15V13H1Z M3 6H5M7 6H9M11 6H13M3 8H5M7 8H9M11 8H13M5 11H11",
             "GitHub" => "M4 4V12M12 4V6Q12 9 4 9M6 3A2 2 0 1 0 6 4ZM10 3A2 2 0 1 1 10 4ZM6 12A2 2 0 1 0 6 13Z",
             "Credits" => "M5 5A3 3 0 1 0 11 5A3 3 0 1 0 5 5M2 15Q2 9 8 9Q14 9 14 15Z",
             "Check for Updates…" => "M14 6A6 6 0 1 0 14 10M14 1V6H9",
@@ -77,9 +79,10 @@ public partial class MainView
             }
             return m;
         }
-        Menus.Items.Add(Menu("File", "New Scene", "Open…", "-", "Save", "Save as…", "-", Menu("Import", "Model…", "Merge into model…", "Animation…"), Menu("Export", Menu("Model", "XML", "Active XML only", "OBJ", "FBX"), Menu("Animation", "Bin", "Bytes")), "-", "Quit"));
-        Menus.Items.Add(Menu("Edit", "Undo", "Redo", "-", "Cut", "Copy", "Paste", "Delete", "Duplicate", "Select All", "-", "Create MacroNode", "Create CenterOfMass", "-", "Preferences…"));
+        Menus.Items.Add(Menu("File", "New Scene", "Open…", "-", "Save", "Save as…", "-", Menu("Import", "Model…", "Add Into Model…", "Animation…"), Menu("Export", Menu("Model", "XML", "Active XML only", "OBJ", "FBX"), Menu("Animation", "Bin", "Bytes")), "-", "Quit"));
+        Menus.Items.Add(Menu("Edit", "Undo", "Redo", "-", "Cut", "Copy", "Paste", "Delete", "Duplicate", "Select All", "Toggle visibility", "-", "Create MacroNode", "Create CenterOfMass", "-", "Preferences…"));
         Menus.Items.Add(Menu("Window", layouts)); Menus.Items.Add(Menu("Display", toggles)); Menus.Items.Add(Menu("Mode", filters));
+        Menus.Items.Add(Menu("Help", "Keybinds"));
         var version = typeof(MainView).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0];
         Menus.Items.Add(Menu("About", "GitHub", "Credits", "Check for Updates…", "-", new MenuItem { Header = $"Gymnast Tool Suite   {version}", IsEnabled = false }));
     }

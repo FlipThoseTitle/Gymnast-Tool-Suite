@@ -10,9 +10,10 @@ public partial class MainView
     {
         var label = new TextBlock
         {
-            Text = text, FontWeight = FontWeight.SemiBold, Padding = new(5, 2),
+            Text = text, FontWeight = FontWeight.SemiBold, Padding = new(5, active ? 5 : 2),
+            Margin = new(0, 0, 0, active ? 4 : 0),
             Foreground = Brush.Parse(active ? "#10274D" : "#141A21"),
-            Background = Brush.Parse(active ? "#C6DCF7" : "#E0E4E9"),
+            Background = Brush.Parse(active ? "#C6DCF7" : "#CBD0D6"),
             TextTrimming = TextTrimming.CharacterEllipsis
         };
         ToolTip.SetTip(label, text);
@@ -36,7 +37,7 @@ public partial class MainView
         "Rank" => "Double-click a node to select connected nodes of increasing rank.",
         "Fixed" => "Locks this point in place. A fixed edge locks both endpoints.",
         "PinFixed" => "Preserved in XML. Its game behavior is unknown. Use Fixed to lock a point here.",
-        "Visible" => "Show this element in the viewport.",
+        "Visible" => "Show this element in the viewport. Press H to hide or show the selection.",
         "Collisible" => "Marks the element for collision handling in the game.",
         "Passive" => "Preserved in XML. Its game behavior is unknown.",
         "Cloth" => "Marks a node for the game's cloth physics.",
@@ -61,7 +62,9 @@ public partial class MainView
     {
         label.Cursor = new Cursor(StandardCursorType.SizeWestEast);
         IPointer? pointer = null;
-        double start = 0, previous = 0, origin = 0;
+        double start = 0, previous = 0, origin = 0, distance = 0;
+        SliderAnchor? anchor = null;
+        var normal = label.Cursor;
         bool changed = false;
         label.PointerPressed += (_, e) =>
         {
@@ -69,6 +72,9 @@ public partial class MainView
             start = previous = read();
             if (!double.IsFinite(start)) return;
             origin = e.GetPosition(null).X;
+            distance = 0;
+            if (e.Pointer.Type == PointerType.Mouse)
+                anchor = SliderAnchor.TryStart(label, e.GetPosition(label));
             changed = false;
             pointer = e.Pointer;
             pointer.Capture(label);
@@ -77,7 +83,12 @@ public partial class MainView
         label.PointerMoved += (_, e) =>
         {
             if (e.Pointer != pointer) return;
-            double delta = e.GetPosition(null).X - origin;
+            if (anchor != null)
+            {
+                distance += anchor.TakeMovement();
+                if (distance != 0 && label.Cursor == normal) label.Cursor = new Cursor(StandardCursorType.None);
+            }
+            double delta = anchor == null ? e.GetPosition(null).X - origin : distance;
             if (!changed && Math.Abs(delta) < 2) return;
             double scale = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? .1 : 1;
             double value = start + delta * step * scale;
@@ -93,6 +104,12 @@ public partial class MainView
         {
             if (pointer == null) return;
             pointer = null;
+            if (anchor != null)
+            {
+                anchor.Dispose();
+                anchor = null;
+                label.Cursor = normal;
+            }
             if (changed) finish();
         }
         label.PointerReleased += (_, e) =>
@@ -248,7 +265,15 @@ public partial class MainView
             foreach (string section in new[] { "Nodes", "Edges", "Figures" })
                 Field(section, counts.GetValueOrDefault(section).ToString(), null);
             Field("Elements", counts.Values.Sum().ToString(), null);
-            var delete = Btn("Delete model", () => DeleteModel(owner));
+            var delete = Btn("", () => DeleteModel(owner));
+            delete.Classes.Add("importAction");
+            delete.Margin = new(6, 7);
+            delete.HorizontalContentAlignment = HorizontalAlignment.Center;
+            delete.Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal, Spacing = 8,
+                Children = { MenuIcon("Delete")!, new TextBlock { Text = "Delete model", VerticalAlignment = VerticalAlignment.Center } }
+            };
             delete.Foreground = Brush.Parse("#8B1818");
             ToolTip.SetTip(delete, "Remove this model and all its source groups from the scene.");
             Fields.Children.Add(delete);
@@ -274,7 +299,7 @@ public partial class MainView
                 actions.Children.Add(button);
             }
             ImportButton("Import model…", "Model…", "Load a model from XML, OBJ or FBX");
-            ImportButton("Merge into model…", "Merge into model…", $"Add a source to {owner.Name}");
+            ImportButton("Add Into Model…", "Add Into Model…", $"Add a source to {owner.Name}");
             ImportButton("Import animation…", "Animation…", $"Load an animation for {owner.Name} / {source.Name}");
             Fields.Children.Add(actions);
             return;

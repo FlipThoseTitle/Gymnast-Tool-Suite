@@ -3,6 +3,16 @@ namespace Gymnast_Tool_Suite.Views;
 
 internal partial class Viewport : Surface
 {
+    static readonly RadialGradientBrush ballBrush = new()
+    {
+        GradientOrigin = new RelativePoint(.32, .27, RelativeUnit.Relative),
+        GradientStops =
+        [
+            new GradientStop(Color.FromArgb(86, 238, 238, 238), 0),
+            new GradientStop(Color.FromArgb(60, 125, 125, 125), .6),
+            new GradientStop(Color.FromArgb(98, 72, 72, 72), 1)
+        ]
+    };
     readonly MainView ui;
     float yaw, pitch, zoom = 2;
     V center = new(0, 65, 0);
@@ -141,12 +151,17 @@ internal partial class Viewport : Surface
             c.DrawLine(new Pen(colors[2], 1), actual, mouse);
             c.DrawEllipse(null, new Pen(colors[2], 1), actual, 10, 10);
         }
-        if (ui.tool is "Move" or "Rotate" or "Scale" && ui.selected.Count > 0)
+        if (ui.tool is "Move" or "Rotate" or "Scale" && ui.selected.Any(x => x.F("Visible", 1) != 0))
         {
             var set = ui.model.Vertices(ui.selected);
             if (set.Count > 0)
             {
                 var pivot = ui.Pivot(set); var p = P(pivot); gizmo = p;
+                bool centerActive = drag ? axis == default : hoverCenter;
+                bool ballActive = drag ? trackball : hoverBall;
+                if (ui.tool == "Rotate")
+                    c.DrawEllipse(ballBrush, new Pen(ballActive ? gold : Brushes.Gray, ballActive ? 1.6 : .8),
+                        p, BallRadius, BallRadius);
                 for (int i = 0; i < 3; i++)
                 {
                     bool lit = (drag ? axis : hover) == axes[i];
@@ -188,8 +203,16 @@ internal partial class Viewport : Surface
                     c.DrawEllipse(null, new Pen(ink, 3), p, 7, 7);
                     c.DrawEllipse(null, new Pen((drag && axis == default) || hoverCenter ? gold : Brushes.White, 1.6), p, 7, 7);
                 }
-                else c.DrawEllipse(gold, new Pen(ink), p, 4, 4);
-                if (ui.tool == "Rotate") c.DrawEllipse(null, new Pen(ink, .8), p, 71, 71);
+                else if (ui.tool == "Scale")
+                {
+                    c.DrawRectangle(centerActive ? gold : Brushes.White, new Pen(ink, 1.5),
+                        new Rect(p.X - 6, p.Y - 6, 12, 12));
+                }
+                else
+                {
+                    c.DrawEllipse(ballActive ? gold : Brushes.White, new Pen(ink), p, 3, 3);
+                    c.DrawEllipse(null, new Pen(centerActive && !ballActive ? gold : ink, 1), p, 71, 71);
+                }
             }
         }
         if (IsPointerOver && Creating)
@@ -212,14 +235,19 @@ internal partial class Viewport : Surface
             foreach (var x in ui.chain.TakeLast(ui.tool == "Triangle tool" ? 2 : 1)) c.DrawLine(new Pen(ui.tool == "Muscle" ? Brushes.Red : ink, 1.7), P(x.Position), mouse);
         }
         Label(c, ortho ? "Orthographic" : "Perspective", 13, 10);
-        var a = Nav;
+        // The square supplies all four arrow bases. Draw each shared edge once.
+        double displayScale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+        double Align(double n) => (Math.Floor(n * displayScale) + .5) / displayScale;
+        var a = new Point(Align(Nav.X), Align(Nav.Y));
+        double half = Math.Round(9 * displayScale) / displayScale;
         var navPen = new Pen(ink, .9);
-        c.DrawRectangle(null, navPen, new(a.X - 9, a.Y - 9, 18, 18));
+        c.DrawRectangle(null, navPen, new(a.X - half, a.Y - half, 2 * half, 2 * half));
         foreach (var v in new Vector[] { new(1, 0), new(-1, 0), new(0, 1), new(0, -1) })
         {
-            Vector k = new(-v.Y * 9, v.X * 9);
-            var tip = a + v * 19; var l = a + v * 10 + k; var r = a + v * 10 - k;
-            c.DrawLine(navPen, l, tip); c.DrawLine(navPen, r, tip); c.DrawLine(navPen, l, r);
+            Vector k = new(-v.Y * half, v.X * half);
+            var tip = a + v * (2 * half);
+            c.DrawLine(navPen, a + v * half + k, tip);
+            c.DrawLine(navPen, a + v * half - k, tip);
         }
     }
 
@@ -323,8 +351,8 @@ internal partial class Viewport : Surface
         int now = ui.scene.Frame;
         if (Show("Shadow"))
         {
-            depth.BeginMask(47, (float)Tan(ui.angle * PI / 180));
-            foreach (var (m, items, pos) in models) DrawPose(m, items, pos, true);
+            depth.BeginMask(47, ui.sun.Slope);
+            foreach (var (m, items, pos) in models) DrawPose(m, items, pos, rigFallback: false);
         }
         if (ui.onion != 0)
         {
@@ -337,7 +365,7 @@ internal partial class Viewport : Surface
                 bool capture = cachedRuns < 2_000_000 && ghosts.Count < 4096 && !right && !turn.IsEnabled;
                 depth.BeginMask(alpha, capture: capture);
                 if (gpu?.Replay(f) == true) continue;
-                foreach (var (m, items, _) in animated) DrawPose(m, items, m.Positions(f), true);
+                foreach (var (m, items, _) in animated) DrawPose(m, items, m.Positions(f), rigFallback: true);
                 gpu?.Flush(f);
                 if (gpu == null && capture) { ghosts[f] = depth.Capture(); cachedRuns += ghosts[f].Length; }
             }
@@ -379,7 +407,7 @@ internal partial class Viewport : Surface
         foreach (var p in fixedPoints) context.DrawRectangle(null, new Pen(Brushes.Red, 1.4), new(p.X - 6, p.Y - 6, 12, 12));
         foreach (var (position, active) in markers) DrawMass(context, position, active);
     }
-    void DrawPose(Model m, Dictionary<string, Element> items, Dictionary<string, V> d, bool mask)
+    void DrawPose(Model m, Dictionary<string, Element> items, Dictionary<string, V> d, bool rigFallback)
     {
         bool surface = false;
         foreach (var e in items.Values)
@@ -396,7 +424,7 @@ internal partial class Viewport : Surface
                 depth.Capsule(V.Lerp(start, end, e.F("Margin1")), V.Lerp(end, start, e.F("Margin2")), r, Max(0, e.F("Radius2", r))); surface = true;
             }
         }
-        if (mask && !surface) { DrawRig(m, items, d, 0); DrawRig(m, items, d, 1); }
+        if (rigFallback && !surface) { DrawRig(m, items, d, 0); DrawRig(m, items, d, 1); }
     }
     void DrawRig(Model m, Dictionary<string, Element> items, Dictionary<string, V> d, int points, bool border = false)
     {

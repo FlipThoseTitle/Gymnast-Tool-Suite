@@ -11,5 +11,53 @@
 
     <Application.Styles>
         <FluentTheme />
+        <Style Selector="MenuItem">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="MinHeight" Value="26"/>
+            <Setter Property="Padding" Value="8,3"/>
+        </Style>
+        <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#E3EFFD"/>
+            <Setter Property="BorderBrush" Value="#638ABA"/>
+        </Style>
+        <Style Selector="Button:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#CDDEF5"/>
+            <Setter Property="BorderBrush" Value="#638ABA"/>
+        </Style>
+        <Style Selector="Button.active"><Setter Property="Background" Value="#C5D9F5"/><Setter Property="BorderBrush" Value="#7297C8"/></Style>
+        <Style Selector="TextBox"><Setter Property="FontSize" Value="11"/><Setter Property="Padding" Value="4,1"/><Setter Property="MinHeight" Value="19"/></Style>
+        <Style Selector="Button.active:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+         <Setter Property="Background" Value="#ACC8F0"/>
+         <Setter Property="BorderBrush" Value="#5884BD"/>
+        </Style>
+        <Style Selector="Button.active:pressed /template/ ContentPresenter#PART_ContentPresenter">
+         <Setter Property="Background" Value="#90B6E8"/>
+         <Setter Property="BorderBrush" Value="#416DA6"/>
+        </Style>
+        <Style Selector="Button.sourceRow:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#C8DFFB"/>
+            <Setter Property="BorderBrush" Value="#638ABA"/>
+        </Style>
+        <Style Selector="Button.sourceRow:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#B3CFF5"/>
+            <Setter Property="BorderBrush" Value="#638ABA"/>
+        </Style>
+        <Style Selector="Button.selectedRow:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#9ABEEE"/>
+            <Setter Property="BorderBrush" Value="#638ABA"/>
+        </Style>
+        <Style Selector="Button.selectedRow:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#82AEE7"/>
+            <Setter Property="BorderBrush" Value="#638ABA"/>
+        </Style>
+        <Style Selector="Button.focusedRow:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#81ADE7"/>
+            <Setter Property="BorderBrush" Value="#638ABA"/>
+        </Style>
+        <Style Selector="Button.focusedRow:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#709BD6"/>
+            <Setter Property="BorderBrush" Value="#638ABA"/>
+        </Style>
+
     </Application.Styles>
 </Application>

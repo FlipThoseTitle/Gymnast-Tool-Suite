@@ -19,7 +19,7 @@ public partial class MainView : UserControl
     internal List<Element> chain = [];
     internal string tool = "Select";
     internal int onion;
-    internal double angle;
+    internal SunDirection sun;
     internal HashSet<string> show = ["Nodes", "Edges", "Origin Axis", "Center of Mass", "Triangle", "Capsule", "Grid", "Shadow"];
     internal HashSet<int> interval = [];
     readonly Viewport[] cameras;
@@ -33,7 +33,11 @@ public partial class MainView : UserControl
     internal ScrollViewer Scroll => Roll;
     readonly TextBlock range = new() { VerticalAlignment = VerticalAlignment.Center };
     readonly TextBox end = new() { Width = 65, Height = 22, BorderThickness = new(1), BorderBrush = Brushes.DimGray, Background = Brushes.White, VerticalContentAlignment = VerticalAlignment.Center, Padding = new(5, 0) };
-    readonly Button play = new() { Content = "▶" };
+    static Avalonia.Controls.Shapes.Path TransportIcon(string path, IBrush? color = null) =>
+        new() { Data = Geometry.Parse(path), Fill = color ?? Brushes.Black };
+    readonly Control playIcon = TransportIcon("M0 0L8 5L0 10Z");
+    readonly Control pauseIcon = TransportIcon("M0 0H3V10H0Z M6 0H9V10H6Z");
+    readonly Button play = new();
     string? file;
     string saved;
     int windows = 1;
@@ -41,7 +45,7 @@ public partial class MainView : UserControl
     Window Owner => (Window)TopLevel.GetTopLevel(this)!;
     static Button Btn(string name, Action click)
     {
-        Button b = new() { Content = name, VerticalAlignment = VerticalAlignment.Center }; b.Click += (_, _) => click(); return b;
+        Button b = new() { Content = name, VerticalContentAlignment = VerticalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }; b.Click += (_, _) => click(); return b;
     }
     public MainView()
     {
@@ -66,13 +70,12 @@ public partial class MainView : UserControl
         Button Icon(string path, string hint, Action action, IBrush? color = null)
         {
             var button = Btn("", action);
-            button.Content = new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse(path), Fill = color ?? Brushes.Black };
+            button.Content = TransportIcon(path, color);
             ToolTip.SetTip(button, hint);
             return button;
         }
         ToolTip.SetTip(play, "Play / pause (Space)");
-        play.Width = 30;
-        play.HorizontalContentAlignment = HorizontalAlignment.Center;
+        play.Content = playIcon;
         var endLabel = new TextBlock { Text = "End", VerticalAlignment = VerticalAlignment.Center };
         DragNumber(endLabel, () => scene.End, n =>
         {
@@ -82,9 +85,9 @@ public partial class MainView : UserControl
         }, timeline.Follow, .2, 0, 100000, true, Record);
         ToolTip.SetTip(endLabel, "Drag to set the last frame");
         Transport.Children.AddRange([
-            Icon("M0 5L8 0V10Z", "Previous frame (Left)", () => Run("Prev")),
+            Icon("M0 0H2V10H0Z M3 5L11 0V10Z", "Previous frame (Left)", () => Run("Prev")),
             play,
-            Icon("M0 0L8 5L0 10Z", "Next frame (Right)", () => Run("Next")),
+            Icon("M0 0L8 5L0 10Z M9 0H11V10H9Z", "Next frame (Right)", () => Run("Next")),
             Divider(), endLabel, end, Divider(),
             Icon("M6 6A4.5 4.5 0 1 1 9 9L7 11H5V13H3V15H0V12Z M9 5A1.5 1.5 0 1 0 12 5A1.5 1.5 0 1 0 9 5Z",
                  "Fill missing keys or remove keys when all frames are keyed (I)", KeyPose, Brush.Parse("#007FC6")),
@@ -211,13 +214,13 @@ public partial class MainView : UserControl
         if (!Playing) return;
         timer.Stop(); playback.Stop();
         alarm?.Dispose(); alarm = null;
-        play.Content = "▶"; Draw();
+        play.Content = playIcon; Draw();
     }
     void Play()
     {
         if (Playing) { Stop(); Inspect(); return; }
         firstFrame = scene.Frame;
-        play.Content = "Ⅱ";
+        play.Content = pauseIcon;
         alarm = PlaybackAlarm.TryCreate(Advance);
         playback.Restart();
         Schedule(1000d / scene.Fps);
@@ -262,7 +265,7 @@ public partial class MainView : UserControl
             Key.S => e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? "Save as…" : "Save",
             Key.O => "Open…",
             Key.N => "New Scene",
-            Key.Z => "Undo",
+            Key.Z => e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? "Redo" : "Undo",
             Key.Y => "Redo",
             Key.X => "Cut",
             Key.C => "Copy",
@@ -271,7 +274,7 @@ public partial class MainView : UserControl
             Key.A => "Select All",
             _ => null
         } :
-            e.Key switch { Key.Escape or Key.Enter or Key.Q => "Select", Key.W => "Move", Key.E => "Rotate", Key.R => "Scale", Key.Delete => "Delete", Key.F => "Fit", Key.I => "Key", Key.Space => "Play", Key.Left => "Prev", Key.Right => "Next", _ => null };
+            e.Key switch { Key.Escape or Key.Enter or Key.Q => "Select", Key.H when e.KeyModifiers == KeyModifiers.None => "Toggle visibility", Key.W => "Move", Key.E => "Rotate", Key.R => "Scale", Key.Delete => "Delete", Key.F => "Fit", Key.I => "Key", Key.Space => "Play", Key.Left => "Prev", Key.Right => "Next", _ => null };
         if (action == null) return;
         e.Handled = true;
         if (timeline.EditingKeys && action is "Cut" or "Copy" or "Paste" or "Duplicate" or "Delete")
@@ -284,7 +287,7 @@ public partial class MainView : UserControl
         {
             "Undo" => undo.Count > 0,
             "Redo" => redo.Count > 0,
-            "Cut" or "Copy" or "Duplicate" => selected.Count > 0,
+            "Toggle visibility" or "Cut" or "Copy" or "Duplicate" => selected.Count > 0,
             "Delete" => modelSelected || selected.Count > 0,
             "Paste" => clipboard.Count > 0,
             "Select All" => model.Items.Any(Allows),

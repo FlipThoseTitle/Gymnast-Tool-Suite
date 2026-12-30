@@ -1,46 +1,74 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:Class="Gymnast_Tool_Suite.Views.PreferencesWindow"
+        xmlns:local="using:Gymnast_Tool_Suite.Views" x:Class="Gymnast_Tool_Suite.Views.PreferencesWindow"
         Title="Preferences" Width="384" SizeToContent="Height" CanResize="False"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
-        Background="#F2F2F2" Foreground="#171717" FontSize="12">
+        Background="#F1F2F4" Foreground="#171D27" FontSize="12">
   <Window.Styles>
-    <Style Selector="NumericUpDown">
+    <Style Selector="TextBox">
       <Setter Property="Background" Value="White"/>
-      <Setter Property="BorderBrush" Value="#838383"/>
+      <Setter Property="BorderBrush" Value="#858E9C"/>
+      <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="CornerRadius" Value="0"/>
+      <Setter Property="MinHeight" Value="26"/>
+      <Setter Property="Height" Value="26"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="Padding" Value="6,0"/>
       <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
-    <Style Selector="Button.action">
-      <Setter Property="Width" Value="78"/>
-      <Setter Property="MinHeight" Value="26"/>
-      <Setter Property="Padding" Value="6,2"/>
+    <Style Selector="TextBlock.title">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="#263C5B"/>
+    </Style>
+    <Style Selector="Button">
+      <Setter Property="Width" Value="82"/>
+      <Setter Property="Height" Value="28"/>
+      <Setter Property="MinHeight" Value="28"/>
+      <Setter Property="Padding" Value="0"/>
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
-      <Setter Property="CornerRadius" Value="0"/>
-      <Setter Property="BorderBrush" Value="#999999"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="CornerRadius" Value="3"/>
+      <Setter Property="Background" Value="#DFE4EA"/>
+      <Setter Property="BorderBrush" Value="#929CA9"/>
+    </Style>
+    <Style Selector="Button#ApplyButton:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#194A85"/>
+    </Style>
+    <Style Selector="Button#ApplyButton:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#113C70"/>
     </Style>
   </Window.Styles>
-  <StackPanel Margin="16,14" Spacing="12">
-    <Grid ColumnDefinitions="*,104,38" RowDefinitions="Auto,10,Auto">
-      <TextBlock VerticalAlignment="Center" Text="Scene playback speed"/>
-      <NumericUpDown Name="Speed" Grid.Column="1" Minimum="1" Maximum="240" Increment="1"/>
-      <TextBlock Grid.Column="2" VerticalAlignment="Center" Margin="7,0" Text="fps"/>
-      <StackPanel Grid.Row="2" VerticalAlignment="Center" Spacing="2">
-        <TextBlock Text="Shadow angle"/>
-        <TextBlock Text="0° casts shadows straight down." FontSize="11" Foreground="#525252"/>
-      </StackPanel>
-      <NumericUpDown Name="Shadow" Grid.Row="2" Grid.Column="1" Minimum="-80" Maximum="80" Increment="1"/>
-      <TextBlock Grid.Row="2" Grid.Column="2" VerticalAlignment="Center" Margin="7,0" Text="°"/>
-    </Grid>
-    <Border BorderBrush="#C2C2C2" BorderThickness="0,1,0,1" Padding="0,10">
-      <StackPanel Spacing="3">
-        <TextBlock Text="Viewport renderer" Foreground="#505050" FontSize="11"/>
-        <SelectableTextBlock Name="Device" TextWrapping="Wrap"/>
+  <StackPanel>
+    <StackPanel Margin="16,12" Spacing="9">
+      <TextBlock Classes="title" Text="Scene playback"/>
+      <Grid ColumnDefinitions="*,80,32">
+        <TextBlock VerticalAlignment="Center" Text="Frame rate"/>
+        <TextBox Name="Speed" Grid.Column="1" ToolTip.Tip="1 to 240 frames per second"/>
+        <TextBlock Grid.Column="2" VerticalAlignment="Center" Margin="7,0,0,0" Text="fps"/>
+      </Grid>
+      <Border Height="1" Background="#C2C8D0"/>
+      <TextBlock Classes="title" Text="Shadow direction"/>
+      <TextBlock Text="Drag the light on the sphere." Foreground="#414C5A"/>
+      <Grid ColumnDefinitions="108,*,80,32" RowDefinitions="32,32,36">
+        <local:ShadowSphere Grid.RowSpan="3" HorizontalAlignment="Left" Margin="3,0" Width="92" Height="92"
+                            Name="Sphere" Cursor="Hand" ToolTip.Tip="Light direction from above. Right is +X and up is +Z."/>
+        <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="Tilt"/>
+        <TextBox Name="Shadow" Grid.Column="2" ToolTip.Tip="0 to 80 degrees from vertical"/>
+        <TextBlock Grid.Column="3" VerticalAlignment="Center" Margin="7,0" Text="°"/>
+        <TextBlock Grid.Row="1" Grid.Column="1" VerticalAlignment="Center" Text="Heading"/>
+        <TextBox Name="Heading" Grid.Row="1" Grid.Column="2" ToolTip.Tip="0° is +X. 90° is +Z."/>
+        <TextBlock Grid.Row="1" Grid.Column="3" VerticalAlignment="Center" Margin="7,0" Text="°"/>
+        <Button Grid.Row="2" Grid.Column="2" Name="ResetLight" Content="Reset" ToolTip.Tip="Reset the light to overhead"/>
+      </Grid>
+      <TextBlock Name="Error" IsVisible="False" Foreground="#9F1A16" TextWrapping="Wrap"/>
+      <Border Height="1" Background="#C2C8D0"/>
+      <TextBlock Classes="title" Text="Viewport renderer"/>
+      <SelectableTextBlock Name="Device" TextWrapping="Wrap"/>
+    </StackPanel>
+    <Border BorderBrush="#B9C0CA" BorderThickness="0,1,0,0" Background="#E3E7EC" Padding="16,10">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+        <Button Name="CancelButton" IsCancel="True" Content="Cancel"/>
+        <Button Name="ApplyButton" IsDefault="True" Background="#285FA3" Foreground="White" BorderBrush="#194A85" Content="Apply"/>
       </StackPanel>
     </Border>
-    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="7">
-      <Button Classes="action" Name="CancelButton" IsCancel="True" Content="Cancel"/>
-      <Button Classes="action" Name="ApplyButton" IsDefault="True" Background="#D6E7FF" BorderBrush="#5480AD" Content="Apply"/>
-    </StackPanel>
   </StackPanel>
 </Window>

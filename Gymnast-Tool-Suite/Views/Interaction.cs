@@ -6,7 +6,18 @@ namespace Gymnast_Tool_Suite.Views;
 internal partial class Viewport
 {
     Point down, last;
-    bool drag, recorded;
+    const double BallRadius = 54;
+    bool drag, recorded, trackball, hoverBall;
+    Quaternion freeRotation;
+    Quaternion RollBall(Vector motion)
+    {
+        // Roll around the in-plane axis perpendicular to each drag segment.
+        // Accumulate segments so a curved stroke can rotate about multiple axes.
+        if (motion.Length < .0001) return freeRotation;
+        var spin = V.Normalize(V.Cross(-Forward, Right * (float)motion.X - Up * (float)motion.Y));
+        var step = Quaternion.CreateFromAxisAngle(spin, (float)(motion.Length / BallRadius));
+        return Quaternion.Normalize(step * freeRotation);
+    }
     V axis, pivot, hover;
     Point? gizmo;
     bool right, boxing, extendBox, hoverCenter, navigated;
@@ -41,7 +52,7 @@ internal partial class Viewport
     {
         if (gizmo is not Point origin || ui.selected.Count == 0 || ui.tool is not ("Move" or "Rotate" or "Scale")) return default;
         double radius = ((Vector)(p - origin)).Length;
-        if (ui.tool != "Rotate" && radius <= 9) return (default, true);
+        if (radius <= 9) return (default, true);
         double best = 5;
         V direction = default;
         foreach (var h in handles)
@@ -49,7 +60,7 @@ internal partial class Viewport
             double distance = Distance(p, h.start, h.end);
             if (distance < best) { direction = h.axis; best = distance; }
         }
-        return (direction, direction == default && ui.tool == "Rotate" && Abs(radius - 71) < 4);
+        return (direction, direction == default && ui.tool == "Rotate" && (radius <= BallRadius || Abs(radius - 71) < 4));
     }
     HashSet<Element> moving = [];
     Dictionary<Element, V> initial = [];
@@ -67,7 +78,7 @@ internal partial class Viewport
                     return (target.model, target.item);
         // Rasterize only the cursor footprint. Filtering before rasterization also
         // allows figures to be picked beneath the always-visible rig.
-        int r = (int)Ceiling(4 * dpi);
+        int r = (int)Ceiling((ui.tool == "Select" ? 5 : 4) * dpi);
         picking = true;
         try
         {
@@ -120,7 +131,9 @@ internal partial class Viewport
         Focus(); down = last = mouse = e.GetPosition(this);
         var buttons = e.GetCurrentPoint(this).Properties;
         if (buttons.IsRightButtonPressed) { turn.Stop(); right = true; navigated = false; e.Pointer.Capture(this); e.Handled = true; return; }
-        bool shortcut = buttons.IsMiddleButtonPressed && ui.tool is "Move" or "Rotate" or "Scale" && ui.selected.Count > 0 && e.KeyModifiers == KeyModifiers.None;
+        bool shortcut = buttons.IsMiddleButtonPressed && e.KeyModifiers is (KeyModifiers.None or KeyModifiers.Control)
+            && ui.tool is ("Select" or "Move" or "Rotate" or "Scale")
+            && ui.selected.Any(x => x.F("Visible", 1) != 0);
         if (!buttons.IsLeftButtonPressed && !shortcut) return;
         ui.Stop();
         Vector delta = down - Nav;
@@ -130,7 +143,7 @@ internal partial class Viewport
             else Turn(delta);
             InvalidateVisual(); return;
         }
-        recorded = false; drag = false; axis = default; moving.Clear();
+        trackball = false; recorded = false; drag = false; axis = default; moving.Clear();
         if (e.ClickCount == 2 && !Creating && Show("Center of Mass") && ui.filter is "Free selection" or "Nodes only")
         {
             foreach (var (owner, item, point) in massTargets)
@@ -169,7 +182,9 @@ internal partial class Viewport
                 } while (more);
                 ui.Refresh(); return;
             }
-            return;
+            // Select drags the hit element or its existing group without a gizmo.
+            // Shift-click only changes membership, even with slight pointer motion.
+            if (ui.tool != "Select" || shift) return;
         }
         else if (!transform)
         {
@@ -178,7 +193,10 @@ internal partial class Viewport
         }
         moving = ui.model.Vertices(ui.selected);
         if (moving.Count == 0 || ui.tool is not ("Move" or "Select") && moving.Count < 2) return;
-        pivot = ui.Pivot(moving);
+        // Anchor free translation at the grabbed node's depth in perspective.
+        pivot = ui.tool == "Select" && x is { Point: true } ? x.Position : ui.Pivot(moving);
+        trackball = ui.tool == "Rotate" && axis == default && (shortcut || ((Vector)(down - P(pivot))).Length <= BallRadius);
+        freeRotation = Quaternion.Identity;
         initial = ui.model.Items.Where(z => z.Point).ToDictionary(z => z, z => z.Position);
         drag = true; e.Pointer.Capture(this);
     }
@@ -195,21 +213,28 @@ internal partial class Viewport
             if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
                 zoom = Clamp(zoom * (float)Exp(-diff.Y * .01), .002f, 1000);
             else if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+                center -= Right * (float)diff.X / zoom - Up * (float)diff.Y / zoom;
+            else
             {
                 yaw -= (float)diff.X * .008f;
                 pitch = MathF.IEEERemainder(pitch + (float)diff.Y * .008f, MathF.Tau);
             }
-            else center -= Right * (float)diff.X / zoom - Up * (float)diff.Y / zoom;
             InvalidateVisual(); return;
         }
         if (Creating) { InvalidateVisual(); return; }
         if (!drag)
         {
             var h = Handle(mouse);
-            if (hover != h.direction || hoverCenter != h.free) { (hover, hoverCenter) = h; InvalidateVisual(); }
+            bool ball = h.free && ui.tool == "Rotate" && gizmo is Point origin && ((Vector)(mouse - origin)).Length <= BallRadius;
+            if (hover != h.direction || hoverCenter != h.free || hoverBall != ball)
+            {
+                (hover, hoverCenter) = h;
+                hoverBall = ball;
+                InvalidateVisual();
+            }
             return;
         }
-        if (moving.Count == 0 || !recorded && ((Vector)(mouse - down)).Length < 2) return;
+        if (moving.Count == 0 || !recorded && ((Vector)(mouse - down)).Length < (ui.tool == "Select" ? 3 : 2)) return;
         if (!recorded) { ui.Record(); recorded = true; }
         foreach (var (x, v) in initial) if (x.Position != v) x.Position = v;
         V shift = World(mouse, pivot) - World(down, pivot);
@@ -221,7 +246,8 @@ internal partial class Viewport
             amount = (float)Atan2(start.Y * end.X - start.X * end.Y, start.X * end.X + start.Y * end.Y);
             if (axis != default && V.Dot(axis, Forward) < 0) amount = -amount;
         }
-        var rot = Quaternion.CreateFromAxisAngle(axis == default ? Forward : axis, amount);
+        if (trackball) freeRotation = RollBall(diff);
+        var rot = trackball ? freeRotation : Quaternion.CreateFromAxisAngle(axis == default ? Forward : axis, amount);
         V Change(V p) => ui.tool switch
         {
             "Rotate" => pivot + V.Transform(p - pivot, rot),
@@ -259,6 +285,7 @@ internal partial class Viewport
         bool changed = recorded || Creating;
         drag = recorded = false; e.Pointer.Capture(null);
         (hover, hoverCenter) = Handle(mouse);
+        hoverBall = hoverCenter && ui.tool == "Rotate" && gizmo is Point origin && ((Vector)(mouse - origin)).Length <= BallRadius;
         if (changed) ui.Refresh(); else ui.Draw();
     }
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) { right = boxing = drag = false; }
