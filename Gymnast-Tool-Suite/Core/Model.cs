@@ -17,6 +17,7 @@ public class Element
     public Dictionary<string, string> A { get; set; } = [];
     public string this[string key] { get => A.GetValueOrDefault(key, ""); set => A[key] = value; }
     [JsonIgnore] public string Type => this["Type"];
+    [JsonIgnore] public bool SegmentControl => Type == "MacroNode" && Name.StartsWith("MacroSegment-Node", StringComparison.Ordinal);
     [JsonIgnore] public bool Point => Type is "Node" or "MacroNode" or "CenterOfMass" || A.ContainsKey("X");
     [JsonIgnore] public string Section => Point ? "Nodes" : Type is "Edge" or "Muscle" ? "Edges" : "Figures";
     public float F(string key, float fallback = 0) => float.TryParse(this[key], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && float.IsFinite(v) ? v : fallback;
@@ -196,6 +197,13 @@ public class Model
     {
         var nodes = Items.Where(n => n.Point).ToDictionary(n => n.Name);
         HashSet<Element> visiting = [], resolved = [];
+        // Segment controls are macros at rest, but a weapon clip drives them
+        // directly. Their dependent geometry still uses the normal LCC path.
+        foreach (var layer in Parts)
+            if (layer.Keys.Count > 0)
+                foreach (var control in layer.Nodes)
+                    if (control.SegmentControl && layer.Keys.Values[0].Points.ContainsKey(control.Name))
+                        resolved.Add(control);
         V Evaluate(Element node)
         {
             V point = positions[node.Name];

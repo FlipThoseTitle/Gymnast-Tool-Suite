@@ -20,7 +20,7 @@ internal sealed class DepthSurface : IDisposable
     int[] rowStart = [], rowEnd = [];
     bool remember;
     internal readonly record struct Run(int Start, int End);
-    bool mask, parallel, black, outline;
+    bool mask, parallel, black, outline, lightOrtho;
     float offsetX, offsetY;
     float focal, scale, distance;
     V? shadowSlope;
@@ -29,7 +29,7 @@ internal sealed class DepthSurface : IDisposable
     WriteableBitmap? bitmap;
     readonly List<(Model?, Element?)> objects = [];
     public void Dispose() { frames.Dispose(); bitmap = null; }
-    public void Begin(int w, int h, V center, V horizontal, V vertical, V direction, float zoom, bool ortho, bool silhouette)
+    public void Begin(int w, int h, V center, V horizontal, V vertical, V direction, float zoom, bool ortho, bool silhouette, bool aligned = false)
     {
         if (Gpu == null)
         {
@@ -49,6 +49,7 @@ internal sealed class DepthSurface : IDisposable
             firstId = 1;
         }
         objects.Clear(); objects.Add(default);
+        lightOrtho = ortho && aligned;
         mask = false; black = silhouette; parallel = ortho; scale = zoom;
         offsetX = w * .5f; offsetY = h * .5f;
         focal = h * 1.45f; distance = focal / scale;
@@ -234,6 +235,8 @@ internal sealed class DepthSurface : IDisposable
         // A shallow falloff across depth gives broad planar surfaces a soft gradient.
         float offset = V.Dot(point - origin, forward) / distance;
         float falloff = Math.Clamp(offset * (30f + 45f * vertical), -12f, 12f);
+        // Lift the midtones and retain the brighter rims in straight-on views.
+        if (lightOrtho) return Math.Clamp(109f + 1.15f * band + fill - falloff, 96f, 199f);
         return Math.Clamp(75f + band + fill - falloff, 62f, 155f);
     }
     public void Triangle(V a, V b, V c)

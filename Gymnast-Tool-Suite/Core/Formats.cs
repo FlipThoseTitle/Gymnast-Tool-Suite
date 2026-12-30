@@ -58,14 +58,19 @@ public static class Formats
         return Header(reader).Nodes;
     }
 
+    // The base XML must fit in full. Map the remaining frame positions to
+    // the second XML in declaration order, up to its node count.
+    internal static Element[] AdditionalTracks(Part source, int remaining) =>
+        source.Nodes.Take(remaining).ToArray();
+
     public static void Import(Part part, string file, Part? extra = null, int? expected = null)
     {
         using var reader = new BinaryReader(File.OpenRead(file));
         var (frames, width) = Header(reader);
         var first = part.Nodes.ToArray();
-        var second = extra?.Nodes.ToArray() ?? [];
+        var second = extra == null ? Array.Empty<Element>() : AdditionalTracks(extra, width - first.Length);
         if (expected != null && width != expected || first.Length == 0 ||
-            width < first.Length + second.Length || extra == part)
+            width < first.Length || extra == part || extra != null && second.Length == 0)
             throw new InvalidDataException("Animation does not contain the required nodes.");
         SortedList<int, Pose> primary = new(frames), secondary = new();
         for (int i = 0; i < frames; i++)

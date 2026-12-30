@@ -448,7 +448,7 @@ internal partial class Viewport : Surface
             view = next;
         }
         gpu?.Begin(width, height, zoom * dpi, ortho);
-        depth.Begin(width, height, center, Right, Up, Forward, zoom * dpi, ortho, Show("Silhouette Mode"));
+        depth.Begin(width, height, center, Right, Up, Forward, zoom * dpi, ortho, Show("Silhouette Mode"), aligned: Aligned);
         // A camera move changes projections only. Scene edits and animation ticks advance Revision.
         if (rendered != ui.Revision)
         {

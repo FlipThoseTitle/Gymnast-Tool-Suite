@@ -51,6 +51,8 @@ public partial class MainView
     internal async Task ImportAnimation(string path)
     {
         int width = Formats.AnimationNodes(path), count = part.Nodes.Count();
+        if (width < count && model.Parts.FirstOrDefault(p => p != part && p.Nodes.Count() is > 0 && p.Nodes.Count() < width) is { } smaller)
+            throw new InvalidDataException($"The animation has {width} nodes and {part.Name} needs {count}. Select {smaller.Name} first, then choose Import To Model and click {part.Name}.");
         if (count == 0 || width < count)
             throw new InvalidDataException($"The animation has {width} nodes. Select a nonempty XML with at most {width} nodes. {part.Name} has {count}.");
         Part? extra = null;
@@ -74,7 +76,7 @@ public partial class MainView
                     {
                         TextWrapping = TextWrapping.Wrap,
                         Text = $"The animation has {width} nodes. Import uses the first {count} for {part.Name} and skips {width-count}. " +
-                            (choose.IsEnabled ? "Choose Import To Model to assign the remaining nodes to another XML in the scene."
+                            (choose.IsEnabled ? "Import To Model fills another XML in order and skips any surplus automatically."
                                               : "Load another XML into the scene to assign the remaining nodes.")
                     },
                     new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right,
@@ -85,13 +87,9 @@ public partial class MainView
             if (mode == 0) return;
             if (mode == 2)
             {
-                var (accepted, hit) = await PickPivot(0, pickSource: true);
+                var (accepted, hit) = await PickPivot(0, remaining: width - count);
                 if (!accepted || hit == null) return;
                 extra = Targets().First(p => p.Items.Contains(hit));
-                int total = count + extra.Nodes.Count();
-                if (total > width) throw new InvalidDataException($"{part.Name} and {extra.Name} need {total} nodes. The animation only has {width}.");
-                if (total < width && !await Dialog("Unused animation nodes",
-                    $"Use {total} nodes for {part.Name} and {extra.Name} and skip the last {width-total} nodes in each frame?", "Import")) return;
             }
         }
 
@@ -150,8 +148,9 @@ public partial class MainView
     internal bool PickingSource { get; private set; }
     internal Part? HoverSource { get; private set; }
 
-    async Task<(bool Accepted, Element? Node)> PickPivot(int start, Element? macro = null, bool pickSource = false)
+    async Task<(bool Accepted, Element? Node)> PickPivot(int start, Element? macro = null, int remaining = 0)
     {
+        bool pickSource = remaining > 0;
         var root = (Grid)Content!;
         var hint = new TextBlock
         {
@@ -185,7 +184,10 @@ public partial class MainView
             if (pickSource)
             {
                 HoverSource = node == null ? null : Targets().FirstOrDefault(p => p.Items.Contains(node));
-                hint.Text = HoverSource == null ? sourceHint : $"{HoverSource.Name}  ·  {HoverSource.Nodes.Count()} nodes  ·  Click to import  ·  Esc to cancel";
+                int capacity = HoverSource?.Nodes.Count() ?? 0;
+                int tracks = Math.Min(capacity, remaining);
+                string skip = remaining > capacity ? $"  ·  Skip {remaining - capacity} per frame" : "";
+                hint.Text = HoverSource == null ? sourceHint : $"{HoverSource.Name}  ·  Use {tracks} of {capacity} nodes{skip}  ·  Click to import  ·  Esc to cancel";
             }
             foreach (var camera in cameras.Take(windows)) RequestFrame(camera);
         }
