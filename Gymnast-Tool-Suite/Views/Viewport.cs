@@ -10,7 +10,7 @@ internal partial class Viewport : Surface
     Point mouse = new(-100, -100);
     public Viewport(MainView owner, int i)
     {
-        turn.Tick += AnimateTurn; ui = owner; Focusable = true; ClipToBounds = true; Margin = new(1.5); DetachedFromVisualTree += (_, _) => { rendered = -1; surface.Dispose(); picker.Dispose(); turn.Stop(); gpu?.Dispose(); gpu = null; };
+        turn.Tick += AnimateTurn; ui = owner; Focusable = true; ClipToBounds = true; Margin = new(1.5); DetachedFromVisualTree += (_, _) => { rendered = -1; ReleaseTrails(); surface.Dispose(); picker.Dispose(); turn.Stop(); gpu?.Dispose(); gpu = null; };
         ortho = i > 0; yaw = i == 0 ? .42f : i == 2 ? MathF.PI / 2 : 0; pitch = i == 0 ? .27f : i == 3 ? MathF.PI / 2 : 0;
     }
     V Right => new(MathF.Cos(yaw), 0, MathF.Sin(yaw));
@@ -132,7 +132,7 @@ internal partial class Viewport : Surface
         }
         if (W < 1 || H < 1) return;
         DrawScene(c);
-        if (Show("Trajectory Path")) DrawTrails(c);
+        if (Show("Trajectory Path")) DrawTrails(c); else if (trailImage != null) ReleaseTrails();
         if (boxing && ((Vector)(mouse - down)).Length > 3)
             c.DrawRectangle(Brush.Parse("#223A7ACF"), new Pen(Brush.Parse("#245798"), 1, dashStyle: DashStyle.Dash), Box);
         if (drag && recorded && moving.Count == 1 && ui.tool is "Move" or "Select")
@@ -303,10 +303,16 @@ internal partial class Viewport : Surface
         dpi = PixelRatio();
         int width = (int)Ceiling(W * dpi), height = (int)Ceiling(H * dpi);
         var next = (width, height, center, zoom, pitch, yaw, ortho);
-        if (view != next) { projected = null; ResetGhosts(); view = next; }
+        if (view != next)
+        {
+            projected = null;
+            ghosts.Clear(); cachedRuns = 0;
+            gpu?.CameraChanged();
+            view = next;
+        }
         gpu?.Begin(width, height, zoom * dpi, ortho);
         depth.Begin(width, height, center, Right, Up, Forward, zoom * dpi, ortho, Show("Silhouette Mode"));
-        var models = ui.scene.Models.Select(m => (model: m, items: m.Index(), positions: m.Positions())).ToArray();
+        var models = ui.scene.Models.Select(m => (model: m, items: m.Index(), positions: ui.Positions(m))).ToArray();
         int now = ui.scene.Frame;
         if (Show("Shadow"))
         {
@@ -325,7 +331,7 @@ internal partial class Viewport : Surface
                 depth.BeginMask(alpha, capture: capture);
                 if (gpu?.Replay(f) == true) continue;
                 foreach (var (m, items, _) in animated) DrawPose(m, items, m.Positions(f), true);
-                gpu?.Flush(middle || right || turn.IsEnabled ? -1 : f);
+                gpu?.Flush(f);
                 if (gpu == null && capture) { ghosts[f] = depth.Capture(); cachedRuns += ghosts[f].Length; }
             }
         }

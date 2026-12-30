@@ -54,6 +54,8 @@ internal sealed partial class GpuSurface
     [DllImport("opengl32.dll", ExactSpelling = true)]
     static extern void glLoadIdentity();
     [DllImport("opengl32.dll", ExactSpelling = true)]
+    static extern void glLoadMatrixf(in System.Numerics.Matrix4x4 matrix);
+    [DllImport("opengl32.dll", ExactSpelling = true)]
     static extern void glOrtho(double l, double r, double b, double t, double n, double f);
     [DllImport("opengl32.dll", ExactSpelling = true)]
     static extern void glFrustum(double l, double r, double b, double t, double n, double f);
@@ -65,6 +67,8 @@ internal sealed partial class GpuSurface
     static extern void glVertexPointer(int size, uint type, int stride, nint ptr);
     [DllImport("opengl32.dll", ExactSpelling = true)]
     static extern void glColorPointer(int size, uint type, int stride, nint ptr);
+    [DllImport("opengl32.dll", ExactSpelling = true)]
+    static extern void glDrawElements(uint mode, int count, uint type, nint indices);
     [DllImport("opengl32.dll", ExactSpelling = true)]
     static extern void glDrawArrays(uint mode, int start, int count);
     [DllImport("opengl32.dll", ExactSpelling = true)]

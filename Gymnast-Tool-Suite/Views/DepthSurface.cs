@@ -2,6 +2,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using System.Runtime.InteropServices;
 using static System.MathF;
+using IntBatch = System.Numerics.Vector<int>;
 
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Checks")]
 namespace Gymnast_Tool_Suite.Views;
@@ -32,12 +33,13 @@ internal sealed class DepthSurface : IDisposable
             Dispose(); width = w; height = h;
             pixels = new int[w * h]; owners = new int[w * h]; stamp = new int[w * h]; depth = new float[w * h]; rowStart = new int[h]; rowEnd = new int[h];
         }
-        if (Gpu == null) { Array.Clear(pixels); Array.Clear(owners); Array.Clear(stamp); firstId = 1; }
+        if (Gpu == null) { Array.Clear(pixels); Array.Clear(owners); firstId = 1; }
         objects.Clear(); objects.Add(default);
-        layer = 0; mask = false; black = silhouette; parallel = ortho; scale = zoom;
+        mask = false; black = silhouette; parallel = ortho; scale = zoom;
         offsetX = w * .5f; offsetY = h * .5f;
         focal = h * 1.45f; distance = focal / scale;
         origin = center; right = horizontal; up = vertical; forward = direction;
+        Gpu?.SetCamera(center, right, up, forward, parallel ? 0 : distance);
     }
     public void PickRegion(int w, int h, int x, int y)
     {
@@ -49,6 +51,8 @@ internal sealed class DepthSurface : IDisposable
         Gpu?.Mask(opacity);
         remember = capture && Gpu == null;
         if (remember) { Array.Fill(rowStart, width); Array.Fill(rowEnd, -1); }
+        // Mask IDs persist across frames. Only clear coverage on counter wrap.
+        if (layer == int.MaxValue) { Array.Clear(stamp); layer = 0; }
         mask = true; layer++; alpha = opacity; shadowSlope = slope ?? float.NaN;
     }
     public void Solid(bool overlay = false)
@@ -121,10 +125,25 @@ internal sealed class DepthSurface : IDisposable
     }
     internal void Replay(Run[] spans, int opacity)
     {
-        foreach (var span in spans) for (int i = span.Start; i < span.End; i++)
+        var factor = new IntBatch(255 - opacity);
+        var alphaBits = new IntBatch(opacity << 24);
+        foreach (var span in spans)
         {
-            int old = (int)((uint)pixels[i] >> 24);
-            pixels[i] = (opacity + (old * (255 - opacity) + 127) / 255) << 24;
+            int i = span.Start;
+            // Rounded division by 255 is exact for the 8-bit products here.
+            if (System.Numerics.Vector.IsHardwareAccelerated)
+                for (; i <= span.End - IntBatch.Count; i += IntBatch.Count)
+                {
+                    var old = new IntBatch(pixels, i) >>> 24;
+                    var value = old * factor + new IntBatch(128);
+                    var scaled = (value + (value >> 8)) >> 8;
+                    (alphaBits + (scaled << 24)).CopyTo(pixels, i);
+                }
+            for (; i < span.End; i++)
+            {
+                int old = pixels[i] >>> 24;
+                pixels[i] = (opacity + (old * (255 - opacity) + 127) / 255) << 24;
+            }
         }
     }
     void Write(int index, float z, int color)

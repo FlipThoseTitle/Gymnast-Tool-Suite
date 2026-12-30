@@ -1,3 +1,4 @@
+using Avalonia.Media.Imaging;
 namespace Gymnast_Tool_Suite.Views;
 
 public partial class MainView
@@ -38,39 +39,58 @@ public partial class MainView
 internal partial class Viewport
 {
     WeakReference<Dictionary<Element, V[]>>? projected;
-    StreamGeometry? paths, dots;
+    RenderTargetBitmap? trailImage;
+    Rect trailBounds;
+    void ReleaseTrails() { trailImage?.Dispose(); trailImage = null; projected = null; }
     static readonly Pen trailPen = new(Brush.Parse("#3359B6"), 1);
     void DrawTrails(DrawingContext c)
     {
         var data = ui.Trails();
-        if (data.Count == 0) return;
+        if (data.Count == 0) { ReleaseTrails(); return; }
         if (projected == null || !projected.TryGetTarget(out var previous) || previous != data)
         {
             projected = new(data);
-            paths = new(); dots = new();
-            using var lines = paths.Open();
-            using var markers = dots.Open();
-            // Batch geometry and thin dense markers without dropping path endpoints.
-            int stride = Math.Max(1, (data.Count * data.First().Value.Length + 2499) / 2500);
-            foreach (var samples in data.Values)
+            var paths = new StreamGeometry(); var dots = new StreamGeometry();
             {
-                if (samples.Length == 0) continue;
-                var last = P(samples[0]);
-                lines.BeginFigure(last, false);
-                for (int i = 0; i < samples.Length; i++)
+                using var lines = paths.Open();
+                using var markers = dots.Open();
+                // Batch geometry and thin dense markers without dropping path endpoints.
+                int stride = Math.Max(1, (data.Count * data.First().Value.Length + 2499) / 2500);
+                foreach (var samples in data.Values)
                 {
-                    var p = P(samples[i]);
-                    if (i > 0 && (i == samples.Length - 1 || ((Vector)(p - last)).Length >= .6))
-                    { lines.LineTo(p); last = p; }
-                    if (i % stride != 0 || p.X < 0 || p.Y < 0 || p.X > W || p.Y > H) continue;
-                    markers.BeginFigure(new(p.X - 1.6, p.Y), true);
-                    markers.LineTo(new(p.X, p.Y - 1.6)); markers.LineTo(new(p.X + 1.6, p.Y));
-                    markers.LineTo(new(p.X, p.Y + 1.6)); markers.EndFigure(true);
+                    if (samples.Length == 0) continue;
+                    var last = P(samples[0]);
+                    lines.BeginFigure(last, false);
+                    for (int i = 0; i < samples.Length; i++)
+                    {
+                        var p = P(samples[i]);
+                        if (i > 0 && (i == samples.Length - 1 || ((Vector)(p - last)).Length >= .6))
+                        { lines.LineTo(p); last = p; }
+                        if (i % stride != 0 || p.X < 0 || p.Y < 0 || p.X > W || p.Y > H) continue;
+                        markers.BeginFigure(new(p.X - 1.6, p.Y), true);
+                        markers.LineTo(new(p.X, p.Y - 1.6)); markers.LineTo(new(p.X + 1.6, p.Y));
+                        markers.LineTo(new(p.X, p.Y + 1.6)); markers.EndFigure(true);
+                    }
+                    lines.EndFigure(false);
                 }
-                lines.EndFigure(false);
             }
+            // The projection is unchanged while the playhead advances. Rasterize
+            // the complex stroke once and composite a single transparent layer.
+            var extent = paths.Bounds.Union(dots.Bounds).Inflate(3).Intersect(new Rect(Bounds.Size));
+            if (extent.Width <= 0 || extent.Height <= 0) { trailBounds = default; return; }
+            int x = (int)Math.Floor(extent.Left * dpi), y = (int)Math.Floor(extent.Top * dpi);
+            var size = new PixelSize((int)Math.Ceiling(extent.Right * dpi) - x, (int)Math.Ceiling(extent.Bottom * dpi) - y);
+            trailBounds = new Rect(x / dpi, y / dpi, size.Width / dpi, size.Height / dpi);
+            if (trailImage?.PixelSize != size)
+            {
+                trailImage?.Dispose();
+                trailImage = new(size, new(96 * dpi, 96 * dpi));
+            }
+            using var target = trailImage.CreateDrawingContext(true);
+            using var origin = target.PushTransform(Matrix.CreateTranslation(-trailBounds.X, -trailBounds.Y));
+            target.DrawGeometry(null, trailPen, paths);
+            target.DrawGeometry(colors[2], null, dots);
         }
-        c.DrawGeometry(null, trailPen, paths!);
-        c.DrawGeometry(colors[2], null, dots!);
+        if (trailBounds.Width > 0) c.DrawImage(trailImage!, trailBounds);
     }
 }

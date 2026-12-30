@@ -27,7 +27,13 @@ public partial class MainView
             else if (layouts.Contains(n)) LayoutViews(1 << Array.IndexOf(layouts, n));
             else if (skins.Contains(n)) onion = Array.IndexOf(skins, n);
             else if (n == "Onion Skin") onion = onion == 0 ? 2 : 0;
-            else if (toggles.Contains(n)) { foreach (var camera in cameras) camera.ResetGhosts(); if (!show.Add(n)) show.Remove(n); else if (n == "Center of Mass") foreach (var camera in cameras.Take(windows)) camera.RevealGround(); }
+            else if (toggles.Contains(n))
+            {
+                if (n is "Nodes" or "Edges" or "Muscles" or "Triangle" or "Capsule")
+                    foreach (var camera in cameras) camera.ResetGhosts();
+                if (!show.Add(n)) show.Remove(n);
+                else if (n == "Center of Mass") foreach (var camera in cameras.Take(windows)) camera.RevealGround();
+            }
             else switch (n)
                 {
                     case "Delete" when modelSelected: DeleteModel(model); break;

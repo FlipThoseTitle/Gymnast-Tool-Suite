@@ -10,9 +10,30 @@ namespace Gymnast_Tool_Suite.Desktop;
 
 public static class MeshIO
 {
+    static AssimpContext CreateContext()
+    {
+        // Single-file builds extract native libraries outside the executable
+        // directory. AssimpNetter uses its own loader, bypassing .NET probing.
+        var library = Assimp.Unmanaged.AssimpLibrary.Instance;
+        if (!library.IsLibraryLoaded && AppContext.GetData("NATIVE_DLL_SEARCH_DIRECTORIES") is string directories)
+        {
+            var file = OperatingSystem.IsWindows() ? "assimp.dll" :
+                OperatingSystem.IsMacOS() ? "libassimp.dylib" : "libassimp.so";
+            foreach (var directory in directories.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (!Path.IsPathFullyQualified(directory)) continue;
+                var path = Path.Combine(directory, file);
+                if (!File.Exists(path)) continue;
+                library.LoadLibrary(path);
+                break;
+            }
+        }
+        return new AssimpContext();
+    }
+
     public static Part Read(string path)
     {
-        using var ctx = new AssimpContext();
+        using var ctx = CreateContext();
         var scene = ctx.ImportFile(path, PostProcessSteps.Triangulate | PostProcessSteps.JoinIdenticalVertices | PostProcessSteps.PreTransformVertices);
         Part part = new() { Name = Path.GetFileName(path) };
         int n = 0, t = 0, l = 0;
@@ -36,7 +57,7 @@ public static class MeshIO
     }
     public static void Write(Model model, string path)
     {
-        using var ctx = new AssimpContext();
+        using var ctx = CreateContext();
         var scene = new Scene { RootNode = new Node("Scene") };
         scene.Materials.Add(new Material { Name = "Surface" });
         var mesh = new Mesh("Model", PrimitiveType.Triangle);

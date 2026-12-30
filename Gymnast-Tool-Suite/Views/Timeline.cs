@@ -1,3 +1,4 @@
+using Avalonia.Media.Imaging;
 namespace Gymnast_Tool_Suite.Views;
 
 internal class Surface : Control
@@ -83,10 +84,65 @@ internal sealed class Timeline(MainView ui) : Surface
         double y0 = Top + RulerHeight, bottom = Top + h;
         int first = Math.Max(0, (int)Math.Floor(Offset / Cell));
         int last = Math.Min(ui.scene.End, (int)Math.Ceiling((right - LabelWidth) / Cell));
+        double cursor = Center(ui.scene.Frame);
+        void Block(IBrush brush, double x, double y, double width, double height)
+        {
+            if (width > 0 && height > 0) c.DrawRectangle(brush, null, new Rect(x, y, width, height));
+        }
+        if (ui.Playing)
+        {
+            var scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+            var key = (Offset, Top, w, h, scale);
+            if (grid == null || gridView != key)
+            {
+                ReleaseGrid();
+                gridView = key;
+                grid = new(new PixelSize((int)Math.Ceiling(w * scale), (int)Math.Ceiling(h * scale)), new(96 * scale, 96 * scale));
+                using var image = grid.CreateDrawingContext(true);
+                using var origin = image.PushTransform(Matrix.CreateTranslation(-Offset, -Top));
+                DrawGrid(image, w, h, left, right, y0, bottom, first, last);
+            }
+            c.DrawImage(grid, new Rect(Offset, Top, w, h));
+        }
+        else DrawGrid(c, w, h, left, right, y0, bottom, first, last);
+        using (c.PushClip(new Rect(left, Top, w - LabelWidth, h)))
+        {
+            // Ruler numbers use the same centers as the cells below. Keep the
+            // playhead readable even at the first or final frame of a long clip.
+            bool visible = cursor >= left && cursor < right;
+            var number = Text(ui.scene.Frame.ToString(CultureInfo.InvariantCulture));
+            double tagWidth = Math.Ceiling(number.Width) + 10;
+            double tagX = Math.Clamp(cursor - tagWidth / 2, left + 1, Math.Max(left + 1, right - tagWidth));
+            for (int i = first; i <= last; i++)
+            {
+                double x = Center(i);
+                if (i % 5 == 0) Block(GridInk, x, y0 - (i % 10 == 0 ? 5 : 3), 1, i % 10 == 0 ? 5 : 3);
+                if (i % 10 != 0) continue;
+                var tick = Text(i.ToString(CultureInfo.InvariantCulture));
+                double tx = Math.Floor(x - tick.Width / 2);
+                if (i == 0) tx = Math.Max(tx, LabelWidth + 1);
+                if (i == ui.scene.End) tx = Math.Min(tx, Boundary(i + 1) - tick.Width - 1);
+                if (visible && tx < tagX + tagWidth + 2 && tx + tick.Width > tagX - 2) continue;
+                c.DrawText(tick, new(tx, Top));
+            }
+            if (visible)
+            {
+                Block(Brushes.Black, cursor - 1, Top, 2, h);
+                Block(Brushes.Black, tagX, Top, tagWidth, 17);
+                c.DrawText(new FormattedText(ui.scene.Frame.ToString(CultureInfo.InvariantCulture),
+                    CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Face, 12, Brushes.White), new(tagX + 5, Top));
+                Poly(c, Brushes.Black, new(cursor - 4, Top + 17), new(cursor + 4, Top + 17), new(cursor, y0));
+            }
+        }
+    }
+    RenderTargetBitmap? grid;
+    (double offset, double top, double width, double height, double dpi) gridView;
+    internal void ReleaseGrid() { grid?.Dispose(); grid = null; }
+    void DrawGrid(DrawingContext c, double w, double h, double left, double right, double y0, double bottom, int first, int last)
+    {
         int firstRow = Math.Max(0, (int)(Top / RowHeight));
         int lastRow = Math.Min(layers.Length - 1, (int)((bottom - RulerHeight) / RowHeight));
         double start = Boundary(first), finish = Boundary(last + 1);
-        double cursor = Center(ui.scene.Frame);
         void Block(IBrush brush, double x, double y, double width, double height)
         {
             if (width > 0 && height > 0) c.DrawRectangle(brush, null, new Rect(x, y, width, height));
@@ -146,35 +202,6 @@ internal sealed class Timeline(MainView ui) : Surface
         c.DrawText(Text("Model  /  Source"), new(Offset + 8, Top + 2));
         Block(GridInk, Offset, y0 - 1, w, 1);
         Block(GridInk, left, Top, 1, h);
-        using (c.PushClip(new Rect(left, Top, w - LabelWidth, h)))
-        {
-            // Ruler numbers use the same centers as the cells below. Keep the
-            // playhead readable even at the first or final frame of a long clip.
-            bool visible = cursor >= left && cursor < right;
-            var number = Text(ui.scene.Frame.ToString(CultureInfo.InvariantCulture));
-            double tagWidth = Math.Ceiling(number.Width) + 10;
-            double tagX = Math.Clamp(cursor - tagWidth / 2, left + 1, Math.Max(left + 1, right - tagWidth));
-            for (int i = first; i <= last; i++)
-            {
-                double x = Center(i);
-                if (i % 5 == 0) Block(GridInk, x, y0 - (i % 10 == 0 ? 5 : 3), 1, i % 10 == 0 ? 5 : 3);
-                if (i % 10 != 0) continue;
-                var tick = Text(i.ToString(CultureInfo.InvariantCulture));
-                double tx = Math.Floor(x - tick.Width / 2);
-                if (i == 0) tx = Math.Max(tx, LabelWidth + 1);
-                if (i == ui.scene.End) tx = Math.Min(tx, Boundary(i + 1) - tick.Width - 1);
-                if (visible && tx < tagX + tagWidth + 2 && tx + tick.Width > tagX - 2) continue;
-                c.DrawText(tick, new(tx, Top));
-            }
-            if (visible)
-            {
-                Block(Brushes.Black, cursor - 1, Top, 2, h);
-                Block(Brushes.Black, tagX, Top, tagWidth, 17);
-                c.DrawText(new FormattedText(ui.scene.Frame.ToString(CultureInfo.InvariantCulture),
-                    CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Face, 12, Brushes.White), new(tagX + 5, Top));
-                Poly(c, Brushes.Black, new(cursor - 4, Top + 17), new(cursor + 4, Top + 17), new(cursor, y0));
-            }
-        }
     }
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
@@ -217,7 +244,7 @@ internal sealed class Timeline(MainView ui) : Surface
         if (extend) original.UnionWith(ui.interval);
         remove = extend && original.Contains(anchor);
         if (extend || shift) SelectSpan();
-        else ui.interval.Clear();
+        else { ui.interval.Clear(); ui.UpdateRange(); }
         if (!extend && !shift)
         {
             ui.Seek(tip);

@@ -25,9 +25,10 @@ public partial class MainView : UserControl
     readonly Viewport[] cameras;
     readonly Stack<string> undo = new(), redo = new();
     readonly Timeline timeline;
-    readonly DispatcherTimer timer = new();
+    readonly DispatcherTimer timer = new(DispatcherPriority.Render);
+    PlaybackAlarm? alarm;
     readonly System.Diagnostics.Stopwatch playback = new();
-    internal bool Playing => timer.IsEnabled;
+    internal bool Playing => playback.IsRunning;
     int firstFrame;
     internal ScrollViewer Scroll => Roll;
     readonly TextBlock range = new() { VerticalAlignment = VerticalAlignment.Center };
@@ -52,11 +53,8 @@ public partial class MainView : UserControl
         BuildMenu(); Toolbar(); LayoutViews(1);
         AddModel.Click += (_, _) => { Record(); model = new() { Name = Model.Unique(scene.Models.Select(x => x.Name).ToHashSet(), "Model ") }; scene.Models.Add(model); Activate(model, model.Parts[0]); };
         play.Click += (_, _) => Play();
-        timer.Tick += (_, _) =>
-        {
-            int next = (int)((firstFrame + (long)(playback.Elapsed.TotalSeconds * scene.Fps)) % (scene.End + 1L));
-            if (next != scene.Frame) Seek(next);
-        };
+        timer.Tick += (_, _) => Advance();
+        DetachedFromVisualTree += (_, _) => Stop();
         end.LostFocus += (_, _) => { if (int.TryParse(end.Text, out int n) && n >= 0 && n <= 100000 && n >= scene.Models.SelectMany(m => m.Parts).Select(p => p.Keys.Count == 0 ? 0 : p.Keys.Keys[^1]).DefaultIfEmpty().Max() && n != scene.End) { Record(); scene.End = n; timeline.Resize(); Seek(Math.Min(n, scene.Frame)); } end.Text = scene.End.ToString(); };
         end.KeyDown += (_, e) => { if (e.Key == Key.Enter) cameras[0].Focus(); };
         void ShowHint() => SearchHint.IsVisible = string.IsNullOrEmpty(Search.Text) && !Search.IsFocused;
@@ -111,13 +109,22 @@ public partial class MainView : UserControl
     internal long Revision { get; private set; }
     internal void Draw()
     {
-        Revision++;
+        sampled.Clear();
         bool Active(string n) => filter == n || show.Contains(n) || tool == n || skins[onion] == n || layouts[windows / 2] == n || n == "Onion Skin" && onion != 0;
         foreach (var (n, b) in buttons) b.Classes.Set("active", Active(n));
         foreach (var (n, b) in checks) b.IsChecked = Active(n);
+        timeline.ReleaseGrid(); UpdateRange(); UpdateFrame();
+    }
+    void UpdateFrame()
+    {
+        Revision++;
         for (int i = 0; i < windows; i++) cameras[i].InvalidateVisual();
         if (!frame.IsFocused) frame.Text = scene.Frame.ToString();
-        range.Text = interval.Count == 0 ? "" : interval.Max() - interval.Min() + 1 == interval.Count ? $"Range  {interval.Min()}–{interval.Max()}  ({interval.Count})" : $"{interval.Count} frames selected"; timeline.InvalidateVisual();
+        timeline.InvalidateVisual();
+    }
+    internal void UpdateRange()
+    {
+        range.Text = interval.Count == 0 ? "" : interval.Max() - interval.Min() + 1 == interval.Count ? $"Range  {interval.Min()}–{interval.Max()}  ({interval.Count})" : $"{interval.Count} frames selected";
     }
     internal void Refresh() => RefreshPanels(true);
     void RefreshPanels(bool changed)
@@ -148,20 +155,56 @@ public partial class MainView : UserControl
         foreach (var camera in cameras) camera.ResetGhosts();
         scene = data; interval.Clear(); chain.Clear(); Activate(scene.Models[0], scene.Models[0].Parts[0]);
     }
-    internal void Fit() { foreach (var c in cameras) c.Fit(); Draw(); }
+    internal void Fit() { for (int i = 0; i < windows; i++) cameras[i].Fit(); Draw(); }
     internal void Layer(Part p) { if (!p.Layer) { Record(); p.Layer = true; } Refresh(); }
     void KeyPose() { Record(); part.Key(scene.Frame); Refresh(); }
+    // Share the evaluated animation pose between all open viewports.
+    readonly Dictionary<Model, Dictionary<string, V>> sampled = [];
+    internal Dictionary<string, V> Positions(Model m) => sampled.TryGetValue(m, out var values) ? values : m.Positions();
     internal void Seek(int n)
     {
-        scene.Frame = Math.Clamp(n, 0, scene.End); foreach (var m in scene.Models) m.Apply(scene.Frame);
-        if (timer.IsEnabled) timeline.Follow();
+        scene.Frame = Math.Clamp(n, 0, scene.End);
+        foreach (var m in scene.Models) sampled[m] = m.Apply(scene.Frame);
+        if (Playing) timeline.Follow();
         if (selected.LastOrDefault() is { Point: true } node)
             foreach (var (key, editor) in coordinates)
                 if (!editor.IsFocused && editor.Text != node[key]) editor.Text = node[key];
-        Draw();
+        UpdateFrame();
     }
-    internal void Stop() { if (timer.IsEnabled) { timer.Stop(); Draw(); } play.Content = "▶ Play"; }
-    void Play() { if (timer.IsEnabled) { Stop(); Inspect(); return; } firstFrame = scene.Frame; playback.Restart(); timer.Interval = TimeSpan.FromMilliseconds(Math.Max(4, 500d / scene.Fps)); timer.Start(); play.Content = "Ⅱ Pause"; }
+    internal void Stop()
+    {
+        if (!Playing) return;
+        timer.Stop(); playback.Stop();
+        alarm?.Dispose(); alarm = null;
+        play.Content = "▶ Play"; Draw();
+    }
+    void Play()
+    {
+        if (Playing) { Stop(); Inspect(); return; }
+        firstFrame = scene.Frame;
+        play.Content = "Ⅱ Pause";
+        alarm = PlaybackAlarm.TryCreate(Advance);
+        playback.Restart();
+        Schedule(1000d / scene.Fps);
+    }
+    void Schedule(double milliseconds)
+    {
+        if (alarm?.Schedule(milliseconds) == true) return;
+        timer.Interval = TimeSpan.FromMilliseconds(Math.Max(1, Math.Ceiling(milliseconds)));
+        timer.Start();
+    }
+    void Advance()
+    {
+        timer.Stop();
+        if (!Playing) return;
+        // Aim each tick at the next absolute deadline. Late renders don't
+        // accumulate drift, and elapsed time stays authoritative for looping.
+        long tick = (long)(playback.Elapsed.TotalSeconds * scene.Fps);
+        int next = (int)((firstFrame + tick) % (scene.End + 1L));
+        if (next != scene.Frame) Seek(next);
+        double remaining = (tick + 1) * 1000d / scene.Fps - playback.Elapsed.TotalMilliseconds;
+        if (Playing) Schedule(remaining);
+    }
     void Shortcut(object? sender, KeyEventArgs e)
     {
         if (e.Source is TextBox) return;

@@ -1,3 +1,4 @@
+using Matrix4 = System.Numerics.Matrix4x4;
 using System.Runtime.InteropServices;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
@@ -21,7 +22,56 @@ internal sealed partial class GpuSurface : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     readonly record struct Vertex(V Point, uint Rgba);
     Vertex[] vertices = new Vertex[65536];
-    readonly Dictionary<int, (uint buffer, int count)> cache = [];
+    // Screen bounds travel with cached geometry so a replay never rescans vertices.
+    struct Coverage
+    {
+        public float Left, Top, Right, Bottom;
+        public Coverage(int w, int h) { Left = w; Top = h; Right = Bottom = 0; }
+        public void Include(float x, float y)
+        {
+            Left = MathF.Min(Left, x); Right = MathF.Max(Right, x);
+            Top = MathF.Min(Top, y); Bottom = MathF.Max(Bottom, y);
+        }
+        public void Merge(Coverage other)
+        {
+            Left = MathF.Min(Left, other.Left); Right = MathF.Max(Right, other.Right);
+            Top = MathF.Min(Top, other.Top); Bottom = MathF.Max(Bottom, other.Bottom);
+        }
+    }
+    Coverage coverage;
+    int x0, y0, cropWidth, cropHeight;
+    readonly record struct MaskBuffer(uint BufferId, uint IndexId, int Count, V Min, V Max);
+    Matrix4 camera = Matrix4.Identity, inverseCamera = Matrix4.Identity;
+    bool worldSpace, screenGeometry, cachedLines;
+
+    public void CameraChanged()
+    {
+        // A rig-only ghost contains fixed-pixel-width strokes. Rebuild those
+        // on view changes, but preserve meshes even when they move offscreen.
+        if (cachedLines) Invalidate();
+    }
+    public void SetCamera(V center, V right, V up, V forward, float distance)
+    {
+        camera = new Matrix4(
+            right.X, -up.X, forward.X, 0,
+            right.Y, -up.Y, forward.Y, 0,
+            right.Z, -up.Z, forward.Z, 0,
+            -V.Dot(center, right), V.Dot(center, up), distance - V.Dot(center, forward), 1);
+        Matrix4.Invert(camera, out inverseCamera);
+    }
+    void UseWorldSpace(bool enabled)
+    {
+        if (worldSpace == enabled) return;
+        worldSpace = enabled;
+        glMatrixMode(0x1700);
+        if (enabled) glLoadMatrixf(in camera); else glLoadIdentity();
+    }
+    readonly Dictionary<int, MaskBuffer> cache = [];
+    readonly Dictionary<V, ushort> unique = [];
+    V[] positions = [];
+    ushort[] indices = [];
+    const uint ElementBuffer = 0x8893;
+    const int MaskBudget = 64 * 1024 * 1024;
     long cachedBytes;
     delegate void Generate(int n, out uint id);
     delegate void Bind(uint target, uint id);
@@ -98,8 +148,8 @@ internal sealed partial class GpuSurface : IDisposable
     {
         if (width != w || height != h)
         {
-            width = w; height = h; dirty = true;
-            bitmap?.Dispose(); bitmap = new(new(w, h), new(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+            width = w; height = h;
+            bitmap?.Dispose(); bitmap = null;
             bindFbo(Framebuffer, resolve); Allocate(output, Color, 0x8058, 0);
             if (check(Framebuffer) != 0x8CD5) throw new NotSupportedException("Resolve framebuffer");
             bindFbo(Framebuffer, draw); Allocate(color, Color, 0x8058, 4); Allocate(depth, DepthStencil, 0x88F0, 4);
@@ -107,9 +157,15 @@ internal sealed partial class GpuSurface : IDisposable
         }
         if (dirty)
         {
-            foreach (var entry in cache.Values) { var id = entry.buffer; deleteBuffer(1, ref id); }
-            cache.Clear(); cachedBytes = 0; dirty = false;
+            foreach (var entry in cache.Values)
+            {
+                var id = entry.BufferId; deleteBuffer(1, ref id);
+                id = entry.IndexId; deleteBuffer(1, ref id);
+            }
+            cache.Clear(); cachedBytes = 0; cachedLines = false; dirty = false;
         }
+        UseWorldSpace(false); screenGeometry = false;
+        coverage = new(w, h);
         scale = zoom; ortho = parallel; focal = h * 1.45f;
         reference = 0; count = 0; mask = false;
         bindFbo(Framebuffer, draw); glViewport(0, 0, w, h);
@@ -126,44 +182,119 @@ internal sealed partial class GpuSurface : IDisposable
     public void Mask(int alpha)
     {
         Flush();
+        screenGeometry = false;
         if (++reference > 255) { glClear(StencilBit); reference = 1; }
-        mask = true; glDisable(DepthTest); glEnable(Stencil); glEnable(Blend);
+        if (!mask)
+        {
+            mask = true; glDisable(DepthTest); glEnable(Stencil); glEnable(Blend);
+            glDisableClientState(0x8076);
+        }
         // One stencil reference per ghost. Internal overlaps never accumulate opacity.
-        glStencilFunc(0x0205, reference, 255); glDisableClientState(0x8076); glColor4ub(0, 0, 0, (byte)alpha);
+        glStencilFunc(0x0205, reference, 255); glColor4ub(0, 0, 0, (byte)alpha);
     }
     public bool Replay(int frame)
     {
         if (!cache.TryGetValue(frame, out var entry)) return false;
-        DrawBuffer(entry.buffer, entry.count); return true;
+        DrawBuffer(entry); return true;
     }
-    void DrawBuffer(uint id, int n)
+    void DrawBuffer(MaskBuffer entry)
     {
-        bindBuffer(Buffer, id); glVertexPointer(3, 0x1406, 16, 0); glDrawArrays(4, 0, n); bindBuffer(Buffer, 0);
+        // Project eight corners instead of walking every triangle on each orbit.
+        var bounds = new Coverage(width, height);
+        float near = DepthSurface.NearPlane(focal / scale);
+        for (int i = 0; i < 8; i++)
+        {
+            var corner = new V((i & 1) == 0 ? entry.Min.X : entry.Max.X,
+                (i & 2) == 0 ? entry.Min.Y : entry.Max.Y, (i & 4) == 0 ? entry.Min.Z : entry.Max.Z);
+            var p = V.Transform(corner, camera);
+            if (!ortho && p.Z < near) { bounds.Include(0, 0); bounds.Include(width, height); break; }
+            float factor = ortho ? scale : focal / p.Z;
+            bounds.Include(width * .5f + p.X * factor, height * .5f + p.Y * factor);
+        }
+        if (bounds.Right <= 0 || bounds.Bottom <= 0 || bounds.Left >= width || bounds.Top >= height) return;
+        coverage.Merge(bounds);
+        UseWorldSpace(true);
+        bindBuffer(Buffer, entry.BufferId);
+        bindBuffer(ElementBuffer, entry.IndexId);
+        glVertexPointer(3, 0x1406, 12, 0);
+        glDrawElements(4, entry.Count, 0x1403, 0);
+        bindBuffer(ElementBuffer, 0); bindBuffer(Buffer, 0);
+    }
+    uint UploadArray(uint target, Array data, int bytes)
+    {
+        var pinned = GCHandle.Alloc(data, GCHandleType.Pinned);
+        try
+        {
+            genBuffer(1, out uint id); bindBuffer(target, id);
+            upload(target, bytes, pinned.AddrOfPinnedObject(), 0x88E4);
+            return id;
+        }
+        finally { pinned.Free(); }
+    }
+    // Ghost triangles use one uniform color. Share their repeated corners and
+    // omit color attributes so substantially longer clips fit the same budget.
+    bool CacheMask(int frame)
+    {
+        if (cachedBytes + count * 2L > MaskBudget) return false;
+        if (indices.Length < count) Array.Resize(ref indices, vertices.Length);
+        if (positions.Length < count && positions.Length < 65536)
+            Array.Resize(ref positions, Math.Min(65536, vertices.Length));
+        unique.Clear();
+        V min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
+        for (int i = 0; i < count; i++)
+        {
+            V p = vertices[i].Point;
+            if (!unique.TryGetValue(p, out ushort index))
+            {
+                if (unique.Count > ushort.MaxValue) return false;
+                index = (ushort)unique.Count;
+                unique.Add(p, index);
+                V world = V.Transform(p, inverseCamera);
+                positions[index] = world;
+                min = V.Min(min, world); max = V.Max(max, world);
+            }
+            indices[i] = index;
+        }
+        int bytes = unique.Count * 12 + count * 2;
+        if (cachedBytes + bytes > MaskBudget) return false;
+        var entry = new MaskBuffer(UploadArray(Buffer, positions, unique.Count * 12),
+            UploadArray(ElementBuffer, indices, count * 2), count, min, max);
+        cachedLines |= screenGeometry;
+        cache[frame] = entry; cachedBytes += bytes;
+        DrawBuffer(entry); return true;
     }
     public void Solid(bool overlay)
     {
-        Flush(); mask = false; glDisable(Stencil); glDisable(Blend); glEnable(DepthTest); glEnableClientState(0x8076);
+        Flush(); UseWorldSpace(false); mask = false; glDisable(Stencil); glDisable(Blend); glEnable(DepthTest); glEnableClientState(0x8076);
         if (overlay) glClear(DepthBit);
     }
     public void Flush(int frame = -1)
     {
         if (count == 0) return;
+        if (frame >= 0 && CacheMask(frame)) { count = 0; return; }
+        UseWorldSpace(false);
+        var bounds = new Coverage(width, height);
+        float near = DepthSurface.NearPlane(focal / scale);
+        for (int i = 0; i < count; i++)
+        {
+            var p = vertices[i].Point;
+            // Clipped triangles can cross any edge of the viewport.
+            if (!ortho && p.Z < near) { bounds.Include(0, 0); bounds.Include(width, height); break; }
+            float factor = ortho ? scale : focal / p.Z;
+            bounds.Include(width * .5f + p.X * factor, height * .5f + p.Y * factor);
+        }
+        if (bounds.Right <= 0 || bounds.Bottom <= 0 || bounds.Left >= width || bounds.Top >= height)
+        {
+            count = 0; return;
+        }
+        coverage.Merge(bounds);
         var pinned = GCHandle.Alloc(vertices, GCHandleType.Pinned);
         try
         {
             nint ptr = pinned.AddrOfPinnedObject();
-            if (frame >= 0 && cachedBytes + count * 16L < 64 * 1024 * 1024)
-            {
-                genBuffer(1, out uint id); bindBuffer(Buffer, id);
-                upload(Buffer, count * 16, ptr, 0x88E4);
-                cache[frame] = (id, count); cachedBytes += count * 16L; DrawBuffer(id, count);
-            }
-            else
-            {
-                glVertexPointer(3, 0x1406, 16, ptr);
-                if (!mask) glColorPointer(4, 0x1401, 16, ptr + 12);
-                glDrawArrays(4, 0, count);
-            }
+            glVertexPointer(3, 0x1406, 16, ptr);
+            if (!mask) glColorPointer(4, 0x1401, 16, ptr + 12);
+            glDrawArrays(4, 0, count);
         }
         finally { pinned.Free(); count = 0; }
     }
@@ -174,6 +305,7 @@ internal sealed partial class GpuSurface : IDisposable
     }
     public void Line(V a, V b, float radius, uint rgb)
     {
+        screenGeometry = true;
         float ra = radius * (ortho ? 1 / scale : a.Z / focal), rb = radius * (ortho ? 1 / scale : b.Z / focal);
         var dir = new V(b.X * ra - a.X * rb, b.Y * ra - a.Y * rb, 0);
         uint color = 0xff000000 | (rgb >> 16) | (rgb & 0xff00) | ((rgb & 255) << 16);
@@ -196,24 +328,48 @@ internal sealed partial class GpuSurface : IDisposable
     internal void Resolve()
     {
         Flush();
-        bindFbo(0x8CA9, resolve); blit(0, 0, width, height, 0, 0, width, height, ColorBit, 0x2600);
+        // Read back only tiles containing actual geometry. Keep the backing
+        // bitmap at its high-water size to avoid allocating on every pose.
+        const int tile = 64;
+        x0 = Math.Clamp((int)MathF.Floor((coverage.Left - 2) / tile) * tile, 0, width);
+        y0 = Math.Clamp((int)MathF.Floor((coverage.Top - 2) / tile) * tile, 0, height);
+        int x1 = Math.Clamp((int)MathF.Ceiling((coverage.Right + 2) / tile) * tile, 0, width);
+        int y1 = Math.Clamp((int)MathF.Ceiling((coverage.Bottom + 2) / tile) * tile, 0, height);
+        cropWidth = x1 - x0; cropHeight = y1 - y0;
+        if (cropWidth <= 0 || cropHeight <= 0) return;
+        if (bitmap == null || bitmap.PixelSize.Width < cropWidth || bitmap.PixelSize.Height < cropHeight)
+        {
+            var size = new PixelSize(Math.Max(bitmap?.PixelSize.Width ?? 0, cropWidth), Math.Max(bitmap?.PixelSize.Height ?? 0, cropHeight));
+            bitmap?.Dispose();
+            bitmap = new(size, new(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+        }
+        bindFbo(0x8CA9, resolve);
+        blit(x0, y0, x1, y1, x0, y0, x1, y1, ColorBit, 0x2600);
         bindFbo(Framebuffer, resolve);
-        using (var fb = bitmap!.Lock())
+        using (var fb = bitmap.Lock())
         {
             glPixelStorei(0x0D02, fb.RowBytes / 4);
-            glReadPixels(0, 0, width, height, 0x80E1, 0x1401, fb.Address);
+            glReadPixels(x0, y0, cropWidth, cropHeight, 0x80E1, 0x1401, fb.Address);
         }
         uint error = glGetError(); if (error != 0) throw new InvalidOperationException($"GL error {error:X}");
     }
     internal int Pixel(int x, int y)
     {
+        x -= x0; y -= y0;
+        if (x < 0 || y < 0 || x >= cropWidth || y >= cropHeight) return 0;
         using var fb = bitmap!.Lock();
         return Marshal.ReadInt32(fb.Address + y * fb.RowBytes + x * 4);
     }
-    public void Redisplay(DrawingContext c, Rect bounds) => c.DrawImage(bitmap!, bounds);
+    public void Redisplay(DrawingContext c, Rect bounds)
+    {
+        if (cropWidth <= 0 || cropHeight <= 0) return;
+        double dx = bounds.Width / width, dy = bounds.Height / height;
+        c.DrawImage(bitmap!, new Rect(0, 0, cropWidth, cropHeight),
+            new Rect(bounds.X + x0 * dx, bounds.Y + y0 * dy, cropWidth * dx, cropHeight * dy));
+    }
     public void Present(DrawingContext c, Rect bounds)
     {
         Resolve();
-        c.DrawImage(bitmap!, bounds);
+        Redisplay(c, bounds);
     }
 }

@@ -149,10 +149,11 @@ public class Model
         foreach (var n in macros.Keys.ToArray()) Evaluate(n);
         return d;
     }
-    public void Apply(int frame = -1)
+    public Dictionary<string, V> Apply(int frame = -1)
     {
         var d = Positions(frame);
         foreach (var n in Items.Where(e => e.Point)) if (n.Position != d[n.Name]) n.Position = d[n.Name];
+        return d;
     }
     public HashSet<Element> Vertices(IEnumerable<Element> selection)
     {
