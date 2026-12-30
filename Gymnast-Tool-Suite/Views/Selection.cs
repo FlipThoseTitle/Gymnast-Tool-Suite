@@ -3,10 +3,27 @@ namespace Gymnast_Tool_Suite.Views;
 public partial class MainView
 {
     internal bool modelSelected;
+    internal readonly HashSet<Part> selectedSources = [];
+    void DeleteSource(Model m, Part source)
+    {
+        int index = m.Parts.IndexOf(source);
+        if (index < 0 || source.IsPlaceholder) return;
+        Record();
+        HashSet<Part> removing = selectedSources.Contains(source) ? selectedSources : [source];
+        RemoveElements(m, removing.SelectMany(p => p.Items));
+        m.Parts.RemoveAll(removing.Contains);
+        if (m.Parts.Count == 0) m.Parts.Add(new());
+        folded.ExceptWith(removing);
+        expanded.RemoveWhere(pair => removing.Contains(pair.Item1));
+        visibleRows.Clear(); interval.Clear(); chain.Clear(); ClearTrails();
+        foreach (var camera in cameras) camera.ResetGhosts();
+        m.Apply();
+        Activate(m, m.Parts[Math.Min(index, m.Parts.Count - 1)]);
+    }
     void SelectModel(Model m)
     {
-        Stop(); selected.Clear(); joint = null; chain.Clear();
-        model = m; part = m.Parts[0]; modelSelected = true;
+        Stop(); selectedSections.Clear(); selected.Clear(); joint = null; chain.Clear();
+        model = m; part = m.Parts[0]; selectedSources.Clear(); modelSelected = true;
         RefreshPanels(false);
     }
     void DeleteModel(Model m)
@@ -22,10 +39,11 @@ public partial class MainView
         var next = m == model ? scene.Models[Math.Min(index, scene.Models.Count - 1)] : model;
         Activate(next, next.Parts[0]);
     }
-    internal void SelectGroup(Model m, IEnumerable<Element> items, bool extend = false)
+    internal void SelectGroup(Model m, IEnumerable<Element> items, bool extend = false, bool sections = false)
     {
+        if (!sections) selectedSections.Clear();
         if (!extend || model != m) selected.Clear();
-        modelSelected = false; chain.Clear(); joint = null; model = m;
+        selectedSources.Clear(); modelSelected = false; chain.Clear(); joint = null; model = m;
         selected.UnionWith(items);
         if (selected.LastOrDefault() is { } last) part = m.Parts.First(p => p.Items.Contains(last));
         else if (!m.Parts.Contains(part)) part = m.Parts[0];
@@ -62,11 +80,13 @@ public partial class MainView
         }
         else if (!sceneMenu && item == null)
         {
-            Add("Select source", FocusTarget);
+            Add("Select source", () => Activate(m, source, selectSource: true));
             Add("Select all elements", () => SelectGroup(m, source.Items));
             Add("Add to timeline", () => { FocusTarget(); Layer(source); });
             Add("Import animation…", () => { FocusTarget(); Run("Animation…"); });
             Add("Export source XML…", () => { FocusTarget(); Run("Active XML only"); });
+            menu.Items.Add(new Separator());
+            Add(selectedSources.Contains(source) && selectedSources.Count > 1 ? "Delete selected sources" : "Delete source", () => DeleteSource(m, source));
         }
         else
         {

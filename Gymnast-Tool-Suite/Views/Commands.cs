@@ -45,15 +45,21 @@ public partial class MainView
             }
             else switch (n)
                 {
+                    case "Delete" when selectedSources.Count > 0 && selected.Count == 0: DeleteSource(model, part); break;
+                    case "Delete" when !modelSelected && selected.Count == 0: return;
                     case "Delete" when modelSelected: DeleteModel(model); break;
                     case "Quit": Owner.Close(); break;
                     case "Fit": Fit(); break;
                     case "Toggle visibility":
-                        if (selected.Count == 0) return;
+                        IEnumerable<Element> targets = modelSelected ? model.Items :
+                            selectedSources.Count > 0 ? selectedSources.SelectMany(source => source.Items) :
+                            selectedSections.Count > 0 ? selected.Union(selectedSections.SelectMany(group =>
+                                group.Source.Items.Where(item => item.Section == group.Section))).ToArray() : selected;
+                        if (!targets.Any()) return;
                         Record();
-                        string visible = selected.Any(x => x.F("Visible", 1) != 0) ? "0" : "1";
-                        foreach (var element in selected) element["Visible"] = visible;
-                        Refresh();
+                        string visible = targets.Any(x => x.F("Visible", 1) != 0) ? "0" : "1";
+                        foreach (var element in targets) element["Visible"] = visible;
+                        RefreshPanels(true, reveal: false);
                         return;
                     case "Key": KeyPose(); break;
                     case "Play": Play(); break;
@@ -126,16 +132,16 @@ public partial class MainView
         else if (n is "Model…" or "Add Into Model…")
         {
             var p = Formats.Load(path!); var m = model;
-            bool empty = !m.Items.Any() && m.Parts.Count == 1 && !part.Layer;
+            bool empty = m.Parts.Count == 1 && part.IsPlaceholder;
             if (!empty && n == "Model…") m = new() { Name = Model.Unique(scene.Models.Select(x => x.Name).ToHashSet(), "Model "), Parts = [] };
+            if (!await ResolveImportNames(Owner, m, p)) return;
             var test = new Model { Parts = empty ? [] : [.. m.Parts] }; test.Merge(p); test.Positions();
             Record(); if (empty) m.Parts.Clear(); m.Merge(p); if (!scene.Models.Contains(m)) scene.Models.Add(m);
             visibleRows.Clear(); ClearTrails(); m.Apply(); foreach (var camera in cameras) camera.ResetGhosts(); Activate(m, p); Fit();
         }
         else if (n == "Animation…")
         {
-            if (part.Keys.Count > 0 && !await Dialog(n, "Replace keys on " + part.Name + "?", "Replace")) return;
-            Record(); Formats.Import(part, path!); scene.End = scene.Models.SelectMany(m => m.Parts).SelectMany(p => p.Keys.Keys).Max(); Seek(0); Fit(); Refresh();
+            await ImportAnimation(path!);
         }
         else if (ext == "gts")
         {

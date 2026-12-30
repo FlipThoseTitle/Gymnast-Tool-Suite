@@ -20,12 +20,15 @@ internal partial class Viewport : Surface
     Point mouse = new(-100, -100);
     public Viewport(MainView owner, int i)
     {
-        turn.Tick += AnimateTurn; ui = owner; Focusable = true; ClipToBounds = true; Margin = new(1.5); DetachedFromVisualTree += (_, _) => { rendered = -1; ReleaseTrails(); surface.Dispose(); picker.Dispose(); turn.Stop(); gpu?.Dispose(); gpu = null; };
+        settle.Tick += (_, _) => { settle.Stop(); InvalidateVisual(); };
+        turn.Tick += AnimateTurn; ui = owner; Focusable = true; ClipToBounds = true; Margin = new(1.5); DetachedFromVisualTree += (_, _) => { rendered = -1; models = []; ReleaseTrails(); surface.Dispose(); picker.Dispose(); turn.Stop(); settle.Stop(); gpu?.Dispose(); gpu = null; };
         ortho = i > 0; yaw = i == 0 ? .42f : i == 2 ? MathF.PI / 2 : 0; pitch = i == 0 ? .27f : i == 3 ? MathF.PI / 2 : 0;
     }
-    V Right => new(MathF.Cos(yaw), 0, MathF.Sin(yaw));
-    V Forward => new(-MathF.Sin(yaw) * MathF.Cos(pitch), -MathF.Sin(pitch), MathF.Cos(yaw) * MathF.Cos(pitch));
-    V Up => V.Cross(Forward, Right);
+    // Vector models face +Z in their rest pose. Look toward -Z at zero yaw
+    // so +X stays right and +Y stays up without reflecting the saved coordinates.
+    V Right => new(MathF.Cos(yaw), 0, -MathF.Sin(yaw));
+    V Forward => new(-MathF.Sin(yaw) * MathF.Cos(pitch), -MathF.Sin(pitch), -MathF.Cos(yaw) * MathF.Cos(pitch));
+    V Up => V.Cross(Right, Forward);
     double W => Bounds.Width;
     double H => Bounds.Height;
     Point Nav => new(30, H - 30);
@@ -142,6 +145,7 @@ internal partial class Viewport : Surface
         }
         if (W < 1 || H < 1) return;
         DrawScene(c);
+        if (ui.PickingPivot) { DrawPivotNodes(c); return; }
         if (Show("Trajectory Path")) DrawTrails(c); else if (trailImage != null) ReleaseTrails();
         if (boxing && ((Vector)(mouse - down)).Length > 3)
             c.DrawRectangle(Brush.Parse("#223A7ACF"), new Pen(Brush.Parse("#245798"), 1, dashStyle: DashStyle.Dash), Box);
@@ -254,15 +258,29 @@ internal partial class Viewport : Surface
     GpuSurface? gpu;
     bool software = !OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("GTS_RENDERER") == "cpu";
     internal string Renderer => gpu?.Renderer ?? "CPU";
+    readonly DispatcherTimer settle = new() { Interval = TimeSpan.FromMilliseconds(180) };
+    void CameraMoved()
+    {
+        if (software && !ui.Playing)
+        {
+            settle.Stop();
+            settle.Start();
+        }
+        InvalidateVisual();
+    }
     float PixelRatio()
     {
         float native = (float)(TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
         // Reserve software supersampling for static scenes. At 2x each animated
         // frame otherwise clears and copies four times as many pixels.
         return software && native < 1.5 && W * H < 1300000 && !ui.Playing &&
+            !settle.IsEnabled && !turn.IsEnabled && !recorded &&
             !ui.scene.Models.Any(m => m.Parts.Any(p => p.Keys.Count != 0)) ? 2 : native;
     }
     long rendered = -1;
+    (Model model, Dictionary<string, Element> items, Dictionary<string, V> positions)[] models = [];
+    readonly List<(Point point, float depth, bool selected)> nodeDots = [];
+    static readonly IBrush nodeInk = Brush.Parse("#090909"), nodeBorder = Brush.Parse("#111111"), nodeSelected = Brush.Parse("#FFD000");
     readonly List<Point> fixedPoints = [];
     readonly List<(V position, bool active)> markers = [];
     void DrawScene(DrawingContext context)
@@ -347,7 +365,9 @@ internal partial class Viewport : Surface
         }
         gpu?.Begin(width, height, zoom * dpi, ortho);
         depth.Begin(width, height, center, Right, Up, Forward, zoom * dpi, ortho, Show("Silhouette Mode"));
-        var models = ui.scene.Models.Select(m => (model: m, items: m.Index(), positions: ui.Positions(m))).ToArray();
+        // A camera move changes projections only. Scene edits and animation ticks advance Revision.
+        if (rendered != ui.Revision)
+            models = ui.scene.Models.Select(m => (m, m.Index(), ui.Positions(m))).ToArray();
         int now = ui.scene.Frame;
         if (Show("Shadow"))
         {
@@ -372,23 +392,36 @@ internal partial class Viewport : Surface
         }
         depth.Solid();
         foreach (var (m, items, pos) in models) DrawPose(m, items, pos, false);
-        for (int layer = 0; layer < 2; layer++)
+        if (Show("Edges") || Show("Muscles"))
         {
             if (Show("Silhouette Mode"))
             {
                 depth.Solid(true);
-                foreach (var (m, items, pos) in models) DrawRig(m, items, pos, layer, true);
+                foreach (var (m, items, pos) in models) DrawRig(m, items, pos, 0, true);
             }
             depth.Solid(true);
-            foreach (var (m, items, pos) in models) DrawRig(m, items, pos, layer);
+            foreach (var (m, items, pos) in models) DrawRig(m, items, pos, 0);
         }
         depth.Present(context, new Rect(Bounds.Size));
-        rendered = ui.Revision; fixedPoints.Clear(); markers.Clear(); massTargets.Clear(); computedTargets.Clear();
+        rendered = ui.Revision; nodeDots.Clear(); fixedPoints.Clear(); markers.Clear(); massTargets.Clear(); computedTargets.Clear();
         foreach (var (m, items, pos) in models)
         {
-            foreach (var x in items.Values.Where(e => e.Point && e.F("Fixed") != 0 && e.F("Visible", 1) != 0 && Show("Nodes")))
+            // Nodes are always in front of the rig. Project once, then reuse these
+            // dots on overlay redraws without another depth clear or GPU readback.
+            if (Show("Nodes") && !ui.PickingPivot)
             {
-                fixedPoints.Add(P(pos[x.Name]));
+                float distance = (float)(H * 1.45) / zoom;
+                foreach (var node in items.Values)
+                {
+                    if (!node.Point || node.Type == "CenterOfMass" || node.F("Visible", 1) == 0) continue;
+                    var position = pos[node.Name];
+                    float z = V.Dot(position - center, Forward);
+                    if (!ortho && z + distance < DepthSurface.NearPlane(distance)) continue;
+                    var point = P(position);
+                    if (point.X < -7 || point.X > W + 7 || point.Y < -7 || point.Y > H + 7) continue;
+                    nodeDots.Add((point, z, ui.selected.Contains(node)));
+                    if (node.F("Fixed") != 0) fixedPoints.Add(point);
+                }
             }
             if (!Show("Center of Mass")) continue;
             var centers = items.Values.Where(e => e.Type == "CenterOfMass").ToArray();
@@ -400,10 +433,23 @@ internal partial class Viewport : Surface
             }
             if (centers.Length == 0 && WeightedCenter(items.Values, pos) is V computed) { computedTargets.Add((m, P(computed))); markers.Add((computed, false)); }
         }
+        nodeDots.Sort(static (a, b) => b.depth.CompareTo(a.depth));
         DrawMarkers(context);
     }
     void DrawMarkers(DrawingContext context)
     {
+        bool contrast = Show("Silhouette Mode");
+        if (contrast)
+            foreach (var dot in nodeDots)
+            {
+                double radius = dot.selected ? 5 : 4;
+                context.DrawEllipse(dot.selected ? nodeSelected : nodeBorder, null, dot.point, radius, radius);
+            }
+        foreach (var dot in nodeDots)
+        {
+            double radius = dot.selected ? 4 : 2.8;
+            context.DrawEllipse(dot.selected ? nodeSelected : contrast ? Brushes.White : nodeInk, null, dot.point, radius, radius);
+        }
         foreach (var p in fixedPoints) context.DrawRectangle(null, new Pen(Brushes.Red, 1.4), new(p.X - 6, p.Y - 6, 12, 12));
         foreach (var (position, active) in markers) DrawMass(context, position, active);
     }

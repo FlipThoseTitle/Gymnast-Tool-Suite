@@ -21,12 +21,10 @@ public static class Formats
         if(Sections.Contains(root.Name.LocalName))root=new XElement("Scene",root);
         if(!root.Elements().Any(x=>Sections.Contains(x.Name.LocalName)))throw new InvalidDataException("Expected Nodes, Edges or Figures.");
         Part part=new(){Name=Path.GetFileName(path)};
-        HashSet<string> names=[];
         foreach(var group in root.Elements()){
             if(!Sections.Contains(group.Name.LocalName)){part.Extra.Add(group.ToString());continue;}
             foreach(var x in group.Elements()){
                 var name=x.Name.LocalName;
-                if(!names.Add(name))name=Model.Unique(names,name+"-");
                 Element e=new(){Name=name,A=x.Attributes().ToDictionary(a=>a.Name.LocalName,a=>a.Value)};
                 if(e.F("Mass")<0)throw new InvalidDataException("Negative mass · "+name);
                 part.Items.Add(e);

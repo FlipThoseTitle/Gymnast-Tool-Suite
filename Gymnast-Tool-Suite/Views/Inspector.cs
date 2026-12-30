@@ -282,7 +282,7 @@ public partial class MainView
         if (current == null)
         {
             Field("Model", owner.Name, RenameModel);
-            Field("Source", source.Name, s => source.Name = s);
+            if (!source.IsPlaceholder) Field("Source", source.Name, s => source.Name = s);
             Field("Nodes", source.Nodes.Count().ToString(), null);
             if (source.Anchor != null) Fields.Children.Add(Btn("Detach from " + source.Anchor, () => { Record(); source.Anchor = null; source.Offsets.Clear(); Refresh(); }));
             var actions = new StackPanel { Margin = new(6, 7), Spacing = 4 };
@@ -300,7 +300,7 @@ public partial class MainView
             }
             ImportButton("Import model…", "Model…", "Load a model from XML, OBJ or FBX");
             ImportButton("Add Into Model…", "Add Into Model…", $"Add a source to {owner.Name}");
-            ImportButton("Import animation…", "Animation…", $"Load an animation for {owner.Name} / {source.Name}");
+            if (!source.IsPlaceholder) ImportButton("Import animation…", "Animation…", $"Load an animation for {owner.Name} / {source.Name}");
             Fields.Children.Add(actions);
             return;
         }
@@ -405,11 +405,22 @@ public partial class MainView
                 }));
             }
     }
+    static void RemoveElements(Model model, IEnumerable<Element> elements)
+    {
+        var gone = elements.Select(x => x.Name).ToHashSet(); int count;
+        do { count = gone.Count; foreach (var x in model.Items) if (x.A.Any(a => Element.Reference(a.Key) && gone.Contains(a.Value))) gone.Add(x.Name); } while (count != gone.Count);
+        foreach (var p in model.Parts)
+        {
+            if (p.Anchor != null && gone.Contains(p.Anchor)) { p.Anchor = null; p.Offsets.Clear(); }
+            foreach (var name in gone) p.Offsets.Remove(name);
+            p.Items.RemoveAll(x => gone.Contains(x.Name)); foreach (var key in p.Keys.Values) foreach (var name in gone) key.Points.Remove(name);
+        }
+    }
     void Edit(string n)
     {
         joint = null;
         if (n == "Select All") { SelectGroup(model, model.Items.Where(Allows)); return; }
-        modelSelected = false;
+        selectedSections.Clear(); selectedSources.Clear(); modelSelected = false;
         if (n is "Create MacroNode" or "Create CenterOfMass")
         {
             var nodes = selected.Where(x => x.Type == "Node").ToArray();
@@ -438,14 +449,7 @@ public partial class MainView
         Record(); chain.Clear();
         if (n is "Cut" or "Delete")
         {
-            var gone = selected.Select(x => x.Name).ToHashSet(); int count;
-            do { count = gone.Count; foreach (var x in model.Items) if (x.A.Any(a => Element.Reference(a.Key) && gone.Contains(a.Value))) gone.Add(x.Name); } while (count != gone.Count);
-            foreach (var p in model.Parts)
-            {
-                if (p.Anchor != null && gone.Contains(p.Anchor)) { p.Anchor = null; p.Offsets.Clear(); }
-                foreach (var name in gone) p.Offsets.Remove(name);
-                p.Items.RemoveAll(x => gone.Contains(x.Name)); foreach (var key in p.Keys.Values) foreach (var name in gone) key.Points.Remove(name);
-            }
+            RemoveElements(model, selected);
             selected.Clear();
         }
         else

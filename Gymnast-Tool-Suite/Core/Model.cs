@@ -52,6 +52,7 @@ public class Part
     public Dictionary<string, V> Offsets { get; set; } = [];
     public bool Layer { get; set; }
     public SortedList<int, Pose> Keys { get; set; } = [];
+    [JsonIgnore] public bool IsPlaceholder => Name == "Untitled.xml" && Items.Count == 0 && !Layer && Keys.Count == 0 && Extra.Count == 0 && Anchor == null;
     [JsonIgnore] public IEnumerable<Element> Nodes => Items.Where(e => e.Point);
     public void Key(int frame)
     {

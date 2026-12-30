@@ -30,6 +30,7 @@ public partial class MainView : UserControl
     readonly System.Diagnostics.Stopwatch playback = new();
     internal bool Playing => playback.IsRunning;
     int firstFrame;
+    bool looping = true;
     internal ScrollViewer Scroll => Roll;
     readonly TextBlock range = new() { VerticalAlignment = VerticalAlignment.Center };
     readonly TextBox end = new() { Width = 65, Height = 22, BorderThickness = new(1), BorderBrush = Brushes.DimGray, Background = Brushes.White, VerticalContentAlignment = VerticalAlignment.Center, Padding = new(5, 0) };
@@ -61,10 +62,11 @@ public partial class MainView : UserControl
         end.LostFocus += (_, _) => { if (int.TryParse(end.Text, out int n) && n >= 0 && n <= 100000 && n >= scene.Models.SelectMany(m => m.Parts).Select(p => p.Keys.Count == 0 ? 0 : p.Keys.Keys[^1]).DefaultIfEmpty().Max() && n != scene.End) { Record(); scene.End = n; timeline.Resize(); Seek(Math.Min(n, scene.Frame)); } end.Text = scene.End.ToString(); };
         end.KeyDown += (_, e) => { if (e.Key == Key.Enter) cameras[0].Focus(); };
         void ShowHint() => SearchHint.IsVisible = string.IsNullOrEmpty(Search.Text) && !Search.IsFocused;
-        Search.TextChanged += (_, _) => { ShowHint(); Hierarchy(false); };
+        Search.TextChanged += (_, _) => { ShowHint(); searchFolded.Clear(); Hierarchy(false); };
         Search.GotFocus += (_, _) => ShowHint();
         Search.LostFocus += (_, _) => ShowHint();
         ClearSearch.Click += (_, _) => Search.Text = "";
+        Roll.AddHandler(PointerWheelChangedEvent, timeline.Wheel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Roll.ScrollChanged += (_, _) => timeline.InvalidateVisual();
         AddLayer.Click += (_, _) => Layer(part);
         Button Icon(string path, string hint, Action action, IBrush? color = null)
@@ -76,6 +78,21 @@ public partial class MainView : UserControl
         }
         ToolTip.SetTip(play, "Play / pause (Space)");
         play.Content = playIcon;
+        var repeat = TransportIcon("M1 8V6Q1 3 4 3H11V0L16 4L11 8V5H4Q3 5 3 6V8Z M15 8V10Q15 13 12 13H5V16L0 12L5 8V11H12Q13 11 13 10V8Z");
+        var loop = new Button { Content = repeat };
+        void UpdateLoop()
+        {
+            loop.Background = looping ? Brush.Parse("#C5D9F5") : Brushes.Transparent;
+            repeat.Fill = looping ? Brush.Parse("#145799") : Brushes.Black;
+            ToolTip.SetTip(loop, looping ? "Loop playback is on" : "Loop playback is off");
+        }
+        loop.Click += (_, _) =>
+        {
+            looping = !looping;
+            if (Playing) { firstFrame = scene.Frame; playback.Restart(); }
+            UpdateLoop();
+        };
+        UpdateLoop();
         var endLabel = new TextBlock { Text = "End", VerticalAlignment = VerticalAlignment.Center };
         DragNumber(endLabel, () => scene.End, n =>
         {
@@ -88,7 +105,7 @@ public partial class MainView : UserControl
             Icon("M0 0H2V10H0Z M3 5L11 0V10Z", "Previous frame (Left)", () => Run("Prev")),
             play,
             Icon("M0 0L8 5L0 10Z M9 0H11V10H9Z", "Next frame (Right)", () => Run("Next")),
-            Divider(), endLabel, end, Divider(),
+            loop, Divider(), endLabel, end, Divider(),
             Icon("M6 6A4.5 4.5 0 1 1 9 9L7 11H5V13H3V15H0V12Z M9 5A1.5 1.5 0 1 0 12 5A1.5 1.5 0 1 0 9 5Z",
                  "Fill missing keys or remove keys when all frames are keyed (I)", KeyPose, Brush.Parse("#007FC6")),
             Icon("M0 0H5V2H2V5H0Z M14 0H9V2H12V5H14Z M0 14H5V12H2V9H0Z M14 14H9V12H12V9H14Z", "Frame all (F)", Fit),
@@ -140,14 +157,16 @@ public partial class MainView : UserControl
         range.Text = interval.Count == 0 ? "" : interval.Max() - interval.Min() + 1 == interval.Count ? $"Range  {interval.Min()}–{interval.Max()}  ({interval.Count})" : $"{interval.Count} frames selected";
     }
     internal void Refresh() => RefreshPanels(true);
-    void RefreshPanels(bool changed)
+    void RefreshPanels(bool changed, bool reveal = true)
     {
         if (changed) { ClearTrails(); foreach (var c in cameras) c.ResetGhosts(); }
         end.Text = scene.End.ToString();
-        Inspect(); Hierarchy(selectionOnly: !changed); timeline.Resize(); Draw(); UpdateTitle();
+        Inspect(); Hierarchy(reveal, selectionOnly: !changed); timeline.Resize(); Draw(); UpdateTitle();
     }
-    internal void Activate(Model m, Part p, Element? e = null, bool add = false)
+    internal void Activate(Model m, Part p, Element? e = null, bool add = false, bool selectSource = false)
     {
+        selectedSections.Clear(); selectedSources.Clear();
+        if (selectSource) selectedSources.Add(p);
         modelSelected = false;
         joint = null;
         if (m != model || !add) selected.Clear();
@@ -219,6 +238,7 @@ public partial class MainView : UserControl
     void Play()
     {
         if (Playing) { Stop(); Inspect(); return; }
+        if (!looping && scene.Frame == scene.End) { Seek(0); timeline.Follow(); }
         firstFrame = scene.Frame;
         play.Content = pauseIcon;
         alarm = PlaybackAlarm.TryCreate(Advance);
@@ -238,6 +258,13 @@ public partial class MainView : UserControl
         // Aim each tick at the next absolute deadline. Late renders don't
         // accumulate drift, and elapsed time stays authoritative for looping.
         long tick = (long)(playback.Elapsed.TotalSeconds * scene.Fps);
+        if (!looping && firstFrame + tick >= scene.End)
+        {
+            Seek(scene.End);
+            Stop();
+            Inspect();
+            return;
+        }
         int next = (int)((firstFrame + tick) % (scene.End + 1L));
         if (next != scene.Frame) Seek(next);
         double remaining = (tick + 1) * 1000d / scene.Fps - playback.Elapsed.TotalMilliseconds;
@@ -259,6 +286,13 @@ public partial class MainView : UserControl
 
     void Shortcut(object? sender, KeyEventArgs e)
     {
+        if (pivotChoice != null)
+        {
+            e.Handled = true;
+            if (e.Key == Key.Escape) pivotChoice.TrySetResult((false, null));
+            else if (e.Key == Key.Enter) pivotChoice.TrySetResult((true, null));
+            return;
+        }
         if (e.Source is TextBox) return;
         string? action = e.KeyModifiers.HasFlag(KeyModifiers.Control) ? e.Key switch
         {
@@ -287,8 +321,8 @@ public partial class MainView : UserControl
         {
             "Undo" => undo.Count > 0,
             "Redo" => redo.Count > 0,
-            "Toggle visibility" or "Cut" or "Copy" or "Duplicate" => selected.Count > 0,
-            "Delete" => modelSelected || selected.Count > 0,
+            "Cut" or "Copy" or "Duplicate" => selected.Count > 0,
+            "Toggle visibility" or "Delete" => modelSelected || selectedSources.Count > 0 || selected.Count > 0,
             "Paste" => clipboard.Count > 0,
             "Select All" => model.Items.Any(Allows),
             _ => true

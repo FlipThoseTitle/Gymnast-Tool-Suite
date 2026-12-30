@@ -124,10 +124,49 @@ internal partial class Viewport
     }
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
-        zoom = Clamp(zoom * (float)Pow(1.12, e.Delta.Y), .002f, 1000); InvalidateVisual(); e.Handled = true;
+        ZoomWheel(e.Delta.Y);
+        e.Handled = true;
     }
+    internal void ZoomWheel(double delta)
+    {
+        zoom = Clamp(zoom * (float)Pow(1.12, delta), .002f, 1000);
+        CameraMoved();
+    }
+    internal void Navigate(Point diff, KeyModifiers modifiers)
+    {
+        if (modifiers.HasFlag(KeyModifiers.Control))
+            zoom = Clamp(zoom * (float)Exp(-diff.Y * .01), .002f, 1000);
+        else if (modifiers.HasFlag(KeyModifiers.Shift))
+            center -= Right * (float)diff.X / zoom - Up * (float)diff.Y / zoom;
+        else
+        {
+            yaw -= (float)diff.X * .008f;
+            pitch = MathF.IEEERemainder(pitch + (float)diff.Y * .008f, MathF.Tau);
+        }
+        CameraMoved();
+    }
+    Action? pendingSelection;
+    void SelectNested(Model m, Element x)
+    {
+        if (x.Type == "CenterOfMass") { ui.SelectChildren(m, x); return; }
+        ui.selectedSections.Clear(); ui.selected.Clear(); ui.selected.Add(x); ui.joint = x; var map = m.Index();
+        bool more;
+        do
+        {
+            more = false;
+            foreach (var link in m.Items.Where(z => z.Type == "Edge"))
+            {
+                if (!map.TryGetValue(link["End1"], out var a) || !map.TryGetValue(link["End2"], out var b)) continue;
+                if (a.F("Rank") > b.F("Rank")) (a, b) = (b, a);
+                if (ui.selected.Contains(a) && b.F("Rank") > a.F("Rank")) more |= ui.selected.Add(b);
+            }
+        } while (more);
+        ui.Refresh();
+    }
+
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
+        pendingSelection = null;
         Focus(); down = last = mouse = e.GetPosition(this);
         var buttons = e.GetCurrentPoint(this).Properties;
         if (buttons.IsRightButtonPressed) { turn.Stop(); right = true; navigated = false; e.Pointer.Capture(this); e.Handled = true; return; }
@@ -144,12 +183,13 @@ internal partial class Viewport
             InvalidateVisual(); return;
         }
         trackball = false; recorded = false; drag = false; axis = default; moving.Clear();
-        if (e.ClickCount == 2 && !Creating && Show("Center of Mass") && ui.filter is "Free selection" or "Nodes only")
+        bool doubleClick = buttons.IsLeftButtonPressed && e.ClickCount == 2;
+        if (doubleClick && !Creating && Show("Center of Mass") && ui.filter is "Free selection" or "Nodes only")
         {
             foreach (var (owner, item, point) in massTargets)
-                if (((Vector)(point - down)).Length <= 10) { ui.SelectChildren(owner, item); return; }
+                if (((Vector)(point - down)).Length <= 10) { pendingSelection = () => ui.SelectChildren(owner, item); break; }
             foreach (var (owner, point) in computedTargets)
-                if (((Vector)(point - down)).Length <= 10) { ui.SelectChildren(owner, null); return; }
+                if (((Vector)(point - down)).Length <= 10) { pendingSelection ??= () => ui.SelectChildren(owner, null); break; }
         }
         var handle = Handle(down);
         bool transform = shortcut || handle.free || handle.direction != default;
@@ -157,7 +197,7 @@ internal partial class Viewport
         var (m, x) = transform ? (null, null) : Hit(down);
         if (Creating)
         {
-            ui.Record(); ui.modelSelected = false; Place(x, mouse, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            ui.Record(); ui.selectedSections.Clear(); ui.selectedSources.Clear(); ui.modelSelected = false; Place(x, mouse, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
             if (ui.tool is "Edge" or "Muscle" or "Capsule tool" && ui.chain.Count > 0) { drag = true; e.Pointer.Capture(this); }
             ui.Refresh(); return;
         }
@@ -165,23 +205,8 @@ internal partial class Viewport
         if (!transform && x != null && m != null)
         {
             if (!ui.selected.Contains(x) || shift) ui.Activate(m, m.Parts.First(p => p.Items.Contains(x)), x, shift);
-            if (e.ClickCount == 2 && x.Point)
-            {
-                if (x.Type == "CenterOfMass") { ui.SelectChildren(m, x); return; }
-                ui.selected.Clear(); ui.selected.Add(x); ui.joint = x; var map = m.Index();
-                bool more;
-                do
-                {
-                    more = false;
-                    foreach (var link in m.Items.Where(z => z.Type == "Edge"))
-                    {
-                        if (!map.TryGetValue(link["End1"], out var a) || !map.TryGetValue(link["End2"], out var b)) continue;
-                        if (a.F("Rank") > b.F("Rank")) (a, b) = (b, a);
-                        if (ui.selected.Contains(a) && b.F("Rank") > a.F("Rank")) more |= ui.selected.Add(b);
-                    }
-                } while (more);
-                ui.Refresh(); return;
-            }
+            if (doubleClick && x.Point)
+                pendingSelection ??= () => SelectNested(m, x);
             // Select drags the hit element or its existing group without a gizmo.
             // Shift-click only changes membership, even with slight pointer motion.
             if (ui.tool != "Select" || shift) return;
@@ -203,6 +228,7 @@ internal partial class Viewport
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         mouse = e.GetPosition(this); var diff = mouse - last; last = mouse;
+        if (((Vector)(mouse - down)).Length >= 3) pendingSelection = null;
         if (boxing) { InvalidateVisual(); return; }
         if (right)
         {
@@ -210,16 +236,8 @@ internal partial class Viewport
             if (!navigated && ((Vector)(mouse - down)).Length < 4) return;
             if (!navigated) diff = mouse - down;
             navigated = true;
-            if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
-                zoom = Clamp(zoom * (float)Exp(-diff.Y * .01), .002f, 1000);
-            else if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
-                center -= Right * (float)diff.X / zoom - Up * (float)diff.Y / zoom;
-            else
-            {
-                yaw -= (float)diff.X * .008f;
-                pitch = MathF.IEEERemainder(pitch + (float)diff.Y * .008f, MathF.Tau);
-            }
-            InvalidateVisual(); return;
+            Navigate(diff, e.KeyModifiers);
+            return;
         }
         if (Creating) { InvalidateVisual(); return; }
         if (!drag)
@@ -235,6 +253,7 @@ internal partial class Viewport
             return;
         }
         if (moving.Count == 0 || !recorded && ((Vector)(mouse - down)).Length < (ui.tool == "Select" ? 3 : 2)) return;
+        pendingSelection = null;
         if (!recorded) { ui.Record(); recorded = true; }
         foreach (var (x, v) in initial) if (x.Position != v) x.Position = v;
         V shift = World(mouse, pivot) - World(down, pivot);
@@ -259,6 +278,15 @@ internal partial class Viewport
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         mouse = e.GetPosition(this);
+        var select = pendingSelection;
+        pendingSelection = null;
+        if (select != null && e.InitialPressMouseButton == MouseButton.Left && !recorded && ((Vector)(mouse - down)).Length < 3)
+        {
+            drag = boxing = false;
+            e.Pointer.Capture(null);
+            select();
+            return;
+        }
         if (right)
         {
             right = false; e.Pointer.Capture(null); e.Handled = true;
@@ -288,7 +316,7 @@ internal partial class Viewport
         hoverBall = hoverCenter && ui.tool == "Rotate" && gizmo is Point origin && ((Vector)(mouse - origin)).Length <= BallRadius;
         if (changed) ui.Refresh(); else ui.Draw();
     }
-    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) { right = boxing = drag = false; }
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) { pendingSelection = null; right = boxing = drag = false; }
     void Place(Element? hit, Point p, bool redirect = false)
     {
         var list = ui.part.Items; var chain = ui.chain; var names = ui.model.Index().Keys.ToHashSet();

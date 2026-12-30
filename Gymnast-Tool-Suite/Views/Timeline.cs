@@ -16,7 +16,7 @@ internal class Surface : Control
 }
 internal sealed class Timeline(MainView ui) : Surface
 {
-    const int LabelWidth = 178, RulerHeight = 28, EndSpace = 94, RowHeight = 28, MinCell = 7;
+    const int LabelWidth = 178, FrameStart = LabelWidth + 12, RulerHeight = 28, EndSpace = 94, RowHeight = 28, MinCell = 7;
     static readonly IBrush BeyondEnd = Brush.Parse("#D4D4D4");
     static readonly IBrush EndLine = Brush.Parse("#A45400");
     static readonly IBrush EndFlag = Brush.Parse("#FFCA70");
@@ -40,14 +40,15 @@ internal sealed class Timeline(MainView ui) : Surface
     int delta;
     bool blocked;
     double WidthInView => ui.Scroll.Viewport.Width > 0 ? ui.Scroll.Viewport.Width : ui.Scroll.Bounds.Width;
-    double Cell => Math.Clamp((WidthInView - LabelWidth - EndSpace) / (ui.scene.End + 1), MinCell, 16);
+    double? zoomCell;
+    double Cell => zoomCell ?? Math.Clamp((WidthInView - FrameStart - EndSpace) / (ui.scene.End + 1), MinCell, 16);
     double Offset => ui.Scroll.Offset.X;
     double Top => ui.Scroll.Offset.Y;
-    double Boundary(int frame) => LabelWidth + Math.Round(frame * Cell);
+    double Boundary(int frame) => FrameStart + Math.Round(frame * Cell);
     double Center(int frame) => Math.Floor((Boundary(frame) + Boundary(frame + 1)) / 2);
     int Frame(Point p)
     {
-        int frame = Math.Clamp((int)((p.X - LabelWidth) / Cell), 0, ui.scene.End);
+        int frame = Math.Clamp((int)((p.X - FrameStart) / Cell), 0, ui.scene.End);
         if (frame < ui.scene.End && p.X >= Boundary(frame + 1)) return frame + 1;
         if (frame > 0 && p.X < Boundary(frame)) return frame - 1;
         return frame;
@@ -66,8 +67,33 @@ internal sealed class Timeline(MainView ui) : Surface
         if (ui.interval.RemoveWhere(i => i > ui.scene.End) > 0) ui.UpdateRange();
         ReleaseGrid();
         layers = ui.scene.Models.SelectMany(m => m.Parts.Where(p => p.Layer).Select(p => (m, p))).ToArray();
-        MinWidth = LabelWidth + MinCell * (ui.scene.End + 1) + EndSpace;
+        MinWidth = FrameStart + (zoomCell ?? MinCell) * (ui.scene.End + 1) + EndSpace;
         MinHeight = RulerHeight + RowHeight * layers.Length + 1;
+        InvalidateVisual();
+    }
+
+    internal void Wheel(object? sender, PointerWheelEventArgs e)
+    {
+        e.Handled = true;
+        double delta = Math.Abs(e.Delta.Y) >= Math.Abs(e.Delta.X) ? e.Delta.Y : e.Delta.X;
+        if (delta == 0) return;
+        if (!e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        {
+            ui.Scroll.Offset = new Vector(Offset - delta * 60, Top);
+            return;
+        }
+
+        double oldCell = Cell;
+        double next = Math.Clamp(oldCell * Math.Pow(1.2, delta), 3, 64);
+        if (next == oldCell) return;
+        double x = Math.Max(0, e.GetPosition(ui.Scroll).X - FrameStart);
+        double frame = (Offset + x) / oldCell;
+        zoomCell = next;
+        MinWidth = FrameStart + next * (ui.scene.End + 1) + EndSpace;
+        ReleaseGrid();
+        // Update the scroll extent before anchoring the frame beneath the pointer.
+        ui.Scroll.UpdateLayout();
+        ui.Scroll.Offset = new Vector(frame * next - x, Top);
         InvalidateVisual();
     }
 
@@ -96,8 +122,8 @@ internal sealed class Timeline(MainView ui) : Surface
         if (h <= 0) h = ui.Scroll.Bounds.Height;
         double left = Offset + LabelWidth, right = Offset + w;
         double y0 = Top + RulerHeight, bottom = Top + h;
-        int first = Math.Max(0, (int)Math.Floor(Offset / Cell));
-        int last = Math.Min(ui.scene.End, (int)Math.Ceiling((right - LabelWidth) / Cell));
+        int first = Math.Max(0, (int)Math.Floor(Math.Max(0, Offset + LabelWidth - FrameStart) / Cell));
+        int last = Math.Min(ui.scene.End, (int)Math.Ceiling((right - FrameStart) / Cell));
         double cursor = Center(ui.scene.Frame);
         void Block(IBrush brush, double x, double y, double width, double height)
         {
@@ -141,7 +167,7 @@ internal sealed class Timeline(MainView ui) : Surface
             {
                 double x = Center(i);
                 if (i % 5 == 0) Block(GridInk, x, y0 - (i % 10 == 0 ? 5 : 3), 1, i % 10 == 0 ? 5 : 3);
-                if (i % 10 != 0) continue;
+                if (i % (Cell < 5 ? 20 : 10) != 0) continue;
                 var tick = Text(i.ToString(CultureInfo.InvariantCulture));
                 double tx = Math.Floor(x - tick.Width / 2);
                 if (i == 0) tx = Math.Max(tx, LabelWidth + 1);
@@ -210,20 +236,37 @@ internal sealed class Timeline(MainView ui) : Surface
                             run = -1;
                         }
                     }
-                    if (active && ui.interval.Count != 0)
-                        for (int i = first; i <= last; i++)
-                            if (mode == ActionMode.Move ? original.Contains(i - delta) : ui.interval.Contains(i))
-                            {
-                                var mark = mode != ActionMode.Move ? Selection : blocked ? Brushes.Red : Brushes.LimeGreen;
-                                Block(mark, Boundary(i), y, Boundary(i + 1) - Boundary(i), 7);
-                                Block(mark, Boundary(i), y + RowHeight - 4, Boundary(i + 1) - Boundary(i), 4);
-                            }
                     Block(GridInk, start, y, finish - start, 1);
                     Block(GridInk, start, y + RowHeight, finish - start, 1);
                 }
                 if (lastRow >= firstRow)
                     for (int i = first; i <= last + 1; i++)
                         Block(GridInk, Boundary(i), RulerHeight + firstRow * RowHeight, 1, (lastRow - firstRow + 1) * RowHeight);
+                // Draw above the grid, with end caps only at actual selection boundaries.
+                if (ui.interval.Count > 0 && selectionLayer != null)
+                {
+                    int row = Array.FindIndex(layers, layer => layer.Source == selectionLayer);
+                    if (row >= firstRow && row <= lastRow)
+                    {
+                        bool Selected(int frame) => mode == ActionMode.Move ? original.Contains(frame - delta) : ui.interval.Contains(frame);
+                        var mark = mode != ActionMode.Move ? Selection : blocked ? Brushes.Red : Brushes.LimeGreen;
+                        double y = RulerHeight + row * RowHeight;
+                        const double thickness = 3;
+                        for (int i = first; i <= last; i++)
+                        {
+                            if (!Selected(i)) continue;
+                            double x = Boundary(i);
+                            bool capLeft = !Selected(i - 1);
+                            while (i < last && Selected(i + 1)) i++;
+                            double end = Boundary(i + 1);
+                            double side = Math.Min(thickness, Math.Floor((end - x) / 3));
+                            Block(mark, x, y, end - x, thickness);
+                            Block(mark, x, y + RowHeight - thickness, end - x, thickness);
+                            if (capLeft) Block(mark, x, y, side, RowHeight);
+                            if (!Selected(i + 1)) Block(mark, end - side, y, side, RowHeight);
+                        }
+                    }
+                }
             }
         }
         Block(Brushes.White, Offset, Top, w, RulerHeight);
@@ -259,7 +302,7 @@ internal sealed class Timeline(MainView ui) : Surface
         return true;
     }
 
-    bool PlaceKeys((int Offset, Pose Pose)[] copies, int start, bool insert)
+    internal bool PlaceKeys((int Offset, Pose Pose)[] copies, int start, bool insert)
     {
         var keys = ui.part.Keys;
         int span = copies[^1].Offset + 1;

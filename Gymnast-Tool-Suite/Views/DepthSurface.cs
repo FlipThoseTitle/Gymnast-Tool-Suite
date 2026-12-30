@@ -29,12 +29,23 @@ internal sealed class DepthSurface : IDisposable
     public void Dispose() { bitmap?.Dispose(); bitmap = null; }
     public void Begin(int w, int h, V center, V horizontal, V vertical, V direction, float zoom, bool ortho, bool silhouette)
     {
-        if (Gpu == null && (w != width || h != height))
+        if (Gpu == null)
         {
-            Dispose(); width = w; height = h;
-            pixels = new int[w * h]; owners = new int[w * h]; stamp = new int[w * h]; depth = new float[w * h]; rowStart = new int[h]; rowEnd = new int[h];
+            // Keep the buffers when switching between interactive and resting resolution.
+            width = w; height = h;
+            int size = w * h;
+            if (pixels.Length < size)
+            {
+                pixels = new int[size]; owners = new int[size]; stamp = new int[size]; depth = new float[size];
+            }
+            else
+            {
+                Array.Clear(pixels, 0, size);
+                Array.Clear(owners, 0, size);
+            }
+            if (rowStart.Length < h) { rowStart = new int[h]; rowEnd = new int[h]; }
+            firstId = 1;
         }
-        if (Gpu == null) { Array.Clear(pixels); Array.Clear(owners); firstId = 1; }
         objects.Clear(); objects.Add(default);
         mask = false; black = silhouette; parallel = ortho; scale = zoom;
         offsetX = w * .5f; offsetY = h * .5f;
@@ -89,22 +100,47 @@ internal sealed class DepthSurface : IDisposable
             }
         return objects[best];
     }
+    int left, top, cropWidth, cropHeight;
     public void Redisplay(DrawingContext context, Rect bounds)
     {
-        using var interpolation = context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.MediumQuality });
-        context.DrawImage(bitmap!, bounds);
+        if (cropWidth == 0 || bitmap == null) return;
+        double dx = bounds.Width / width, dy = bounds.Height / height;
+        using var interpolation = context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.LowQuality });
+        context.DrawImage(bitmap, new Rect(0, 0, cropWidth, cropHeight),
+            new Rect(bounds.X + left * dx, bounds.Y + top * dy, cropWidth * dx, cropHeight * dy));
     }
     public void Present(DrawingContext context, Rect bounds)
     {
         if (Gpu != null) { Gpu.Present(context, bounds); return; }
-        bitmap ??= new WriteableBitmap(new(width, height), new(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
-        using (var fb = bitmap.Lock())
+        // Scan the finished rows so masks, shadows and replayed ghosts are included.
+        left = width; top = height;
+        int right = 0, bottom = 0;
+        for (int y = 0; y < height; y++)
         {
-            if (fb.RowBytes == width * 4) Marshal.Copy(pixels, 0, fb.Address, pixels.Length);
-            else for (int y = 0; y < height; y++) Marshal.Copy(pixels, y * width, fb.Address + y * fb.RowBytes, width);
+            var row = pixels.AsSpan(y * width, width);
+            int first = row.IndexOfAnyExcept(0);
+            if (first < 0) continue;
+            left = Math.Min(left, first);
+            right = Math.Max(right, row.LastIndexOfAnyExcept(0) + 1);
+            top = Math.Min(top, y);
+            bottom = y + 1;
         }
-        using var interpolation = context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.MediumQuality });
-        context.DrawImage(bitmap, bounds);
+        if (right == 0) { cropWidth = 0; return; }
+        // Align to even boundaries for the 2x supersampled image.
+        left &= ~1; top &= ~1;
+        cropWidth = Math.Min(width, (right + 1) & ~1) - left;
+        cropHeight = Math.Min(height, (bottom + 1) & ~1) - top;
+        if (bitmap == null || bitmap.PixelSize.Width < cropWidth || bitmap.PixelSize.Height < cropHeight)
+        {
+            var size = new PixelSize(Math.Max(bitmap?.PixelSize.Width ?? 0, (cropWidth + 63) & ~63),
+                                     Math.Max(bitmap?.PixelSize.Height ?? 0, (cropHeight + 63) & ~63));
+            bitmap?.Dispose();
+            bitmap = new WriteableBitmap(size, new(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+        }
+        using (var fb = bitmap.Lock())
+            for (int y = 0; y < cropHeight; y++)
+                Marshal.Copy(pixels, (top + y) * width + left, fb.Address + y * fb.RowBytes, cropWidth);
+        Redisplay(context, bounds);
     }
     // Store only covered horizontal runs. A frame can be reused with a different
     // opacity when the playhead moves, without keeping a screen-sized bitmap.
