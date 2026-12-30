@@ -20,7 +20,7 @@ public partial class MainView : UserControl
     internal string tool = "Select";
     internal int onion;
     internal double angle;
-    internal HashSet<string> show = ["Nodes", "Edges", "Origin Axis", "Center of Mass", "Triangle", "Capsule", "Grid Floor", "Shadow"];
+    internal HashSet<string> show = ["Nodes", "Edges", "Origin Axis", "Center of Mass", "Triangle", "Capsule", "Grid", "Shadow"];
     internal HashSet<int> interval = [];
     readonly Viewport[] cameras;
     readonly Stack<string> undo = new(), redo = new();
@@ -32,9 +32,8 @@ public partial class MainView : UserControl
     int firstFrame;
     internal ScrollViewer Scroll => Roll;
     readonly TextBlock range = new() { VerticalAlignment = VerticalAlignment.Center };
-    readonly TextBox frame = new() { Width = 51, VerticalAlignment = VerticalAlignment.Center };
-    readonly TextBox end = new() { Width = 55 };
-    readonly Button play = new() { Content = "▶ Play" };
+    readonly TextBox end = new() { Width = 65, Height = 22, BorderThickness = new(1), BorderBrush = Brushes.DimGray, Background = Brushes.White, VerticalContentAlignment = VerticalAlignment.Center, Padding = new(5, 0) };
+    readonly Button play = new() { Content = "▶" };
     string? file;
     string saved;
     int windows = 1;
@@ -63,31 +62,43 @@ public partial class MainView : UserControl
         Search.LostFocus += (_, _) => ShowHint();
         ClearSearch.Click += (_, _) => Search.Text = "";
         Roll.ScrollChanged += (_, _) => timeline.InvalidateVisual();
-        frame.KeyDown += (_, e) => { if (e.Key == Key.Enter) cameras[0].Focus(); };
-        frame.LostFocus += (_, _) => { if (int.TryParse(frame.Text, out int n) && n != scene.Frame) { Stop(); Seek(n); timeline.Follow(); } frame.Text = scene.Frame.ToString(); };
-        TextBlock Text(string s) => new() { Text = s, VerticalAlignment = VerticalAlignment.Center };
-        Button Step(string icon, string hint, int delta)
+        AddLayer.Click += (_, _) => Layer(part);
+        Button Icon(string path, string hint, Action action, IBrush? color = null)
         {
-            var b = Btn(icon, () => { Stop(); Seek(delta == -2 ? 0 : delta == 2 ? scene.End : scene.Frame + delta); timeline.Follow(); }); ToolTip.SetTip(b, hint); return b;
+            var button = Btn("", action);
+            button.Content = new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse(path), Fill = color ?? Brushes.Black };
+            ToolTip.SetTip(button, hint);
+            return button;
         }
-        ToolTip.SetTip(play, "Play / pause (Space)"); ToolTip.SetTip(frame, "Enter a frame number");
-        var frameLabel = Text("Frame"); var endLabel = Text("End");
-        DragNumber(frameLabel, () => scene.Frame, n => Seek(Math.Min(scene.End, (int)n)), timeline.Follow, .2, 0, 100000, true, Stop);
+        ToolTip.SetTip(play, "Play / pause (Space)");
+        play.Width = 30;
+        play.HorizontalContentAlignment = HorizontalAlignment.Center;
+        var endLabel = new TextBlock { Text = "End", VerticalAlignment = VerticalAlignment.Center };
         DragNumber(endLabel, () => scene.End, n =>
         {
             int last = scene.Models.SelectMany(m => m.Parts).Select(p => p.Keys.Count == 0 ? 0 : p.Keys.Keys[^1]).DefaultIfEmpty().Max();
             scene.End = Math.Max(last, (int)n); end.Text = scene.End.ToString();
             timeline.Resize(); if (scene.Frame > scene.End) Seek(scene.End);
         }, timeline.Follow, .2, 0, 100000, true, Record);
-        ToolTip.SetTip(frameLabel, "Drag to scrub frames");
         ToolTip.SetTip(endLabel, "Drag to set the last frame");
-        Transport.Children.AddRange([Step("|◀", "First frame", -2), Step("◀", "Previous frame", -1), play, Step("▶", "Next frame", 1), Step("▶|", "Last frame", 2), Divider(), frameLabel, frame, endLabel, end, Divider(), Btn("+ Layer", () => Layer(part)), Btn("◆ Key pose   I", KeyPose), Btn("Remove key", () => { Record(); part.Keys.Remove(scene.Frame); Seek(scene.Frame); Refresh(); }), Btn("Frame all   F", Fit), Divider(), range]);
+        Transport.Children.AddRange([
+            Icon("M0 5L8 0V10Z", "Previous frame (Left)", () => Run("Prev")),
+            play,
+            Icon("M0 0L8 5L0 10Z", "Next frame (Right)", () => Run("Next")),
+            Divider(), endLabel, end, Divider(),
+            Icon("M6 6A4.5 4.5 0 1 1 9 9L7 11H5V13H3V15H0V12Z M9 5A1.5 1.5 0 1 0 12 5A1.5 1.5 0 1 0 9 5Z",
+                 "Fill missing keys or remove keys when all frames are keyed (I)", KeyPose, Brush.Parse("#007FC6")),
+            Icon("M0 0H5V2H2V5H0Z M14 0H9V2H12V5H14Z M0 14H5V12H2V9H0Z M14 14H9V12H12V9H14Z", "Frame all (F)", Fit),
+            Divider(), range]);
         AttachedToVisualTree += (_, _) =>
         {
             if (TopLevel.GetTopLevel(this) is Window window)
             {
                 window.AddHandler(PointerPressedEvent, (_, e) =>
                 {
+                    if (e.Source is Visual source && (Views.IsVisualAncestorOf(source) || TreeScroll.IsVisualAncestorOf(source)
+                        || Fields.IsVisualAncestorOf(source) || source == AddModel))
+                        timeline.EditingKeys = false;
                     if (window.FocusManager?.GetFocusedElement() is TextBox box && e.Source is Visual v && v != box && !box.IsVisualAncestorOf(v))
                         cameras[0].Focus();
                 }, Avalonia.Interactivity.RoutingStrategies.Tunnel, true);
@@ -119,7 +130,6 @@ public partial class MainView : UserControl
     {
         Revision++;
         for (int i = 0; i < windows; i++) cameras[i].InvalidateVisual();
-        if (!frame.IsFocused) frame.Text = scene.Frame.ToString();
         timeline.InvalidateVisual();
     }
     internal void UpdateRange()
@@ -157,7 +167,32 @@ public partial class MainView : UserControl
     }
     internal void Fit() { for (int i = 0; i < windows; i++) cameras[i].Fit(); Draw(); }
     internal void Layer(Part p) { if (!p.Layer) { Record(); p.Layer = true; } Refresh(); }
-    void KeyPose() { Record(); part.Key(scene.Frame); Refresh(); }
+    void KeyPose()
+    {
+        Stop();
+        int[] frames = interval.Count == 0 ? [scene.Frame] : interval.Order().ToArray();
+        if (frames.All(part.Keys.ContainsKey)) { DeleteKeys(frames); return; }
+        Record();
+        // Sample the original curve before inserting any new poses.
+        var missing = frames.Where(i => !part.Keys.ContainsKey(i)).Select(i =>
+        {
+            var points = part.Nodes.ToDictionary(node => node.Name, node => node.Position);
+            if (i != scene.Frame) part.Sample(i, points);
+            return (i, pose: new Pose { Points = points });
+        }).ToArray();
+        foreach (var (i, pose) in missing) part.Keys.Add(i, pose);
+        part.Layer = true;
+        Refresh();
+    }
+    internal void DeleteKeys(IEnumerable<int> frames)
+    {
+        var keys = frames.Where(part.Keys.ContainsKey).OrderDescending().ToArray();
+        if (keys.Length == 0) return;
+        Record();
+        foreach (int i in keys) part.Keys.Remove(i);
+        Seek(scene.Frame);
+        Refresh();
+    }
     // Share the evaluated animation pose between all open viewports.
     readonly Dictionary<Model, Dictionary<string, V>> sampled = [];
     internal Dictionary<string, V> Positions(Model m) => sampled.TryGetValue(m, out var values) ? values : m.Positions();
@@ -176,13 +211,13 @@ public partial class MainView : UserControl
         if (!Playing) return;
         timer.Stop(); playback.Stop();
         alarm?.Dispose(); alarm = null;
-        play.Content = "▶ Play"; Draw();
+        play.Content = "▶"; Draw();
     }
     void Play()
     {
         if (Playing) { Stop(); Inspect(); return; }
         firstFrame = scene.Frame;
-        play.Content = "Ⅱ Pause";
+        play.Content = "Ⅱ";
         alarm = PlaybackAlarm.TryCreate(Advance);
         playback.Restart();
         Schedule(1000d / scene.Fps);
@@ -205,6 +240,20 @@ public partial class MainView : UserControl
         double remaining = (tick + 1) * 1000d / scene.Fps - playback.Elapsed.TotalMilliseconds;
         if (Playing) Schedule(remaining);
     }
+    readonly Queue<string> shortcuts = new(10);
+    void ShowShortcut(KeyEventArgs e)
+    {
+        var modifiers = e.KeyModifiers;
+        var label = (modifiers.HasFlag(KeyModifiers.Control) ? "Ctrl + " : "")
+                  + (modifiers.HasFlag(KeyModifiers.Alt) ? "Alt + " : "")
+                  + (modifiers.HasFlag(KeyModifiers.Shift) ? "Shift + " : "")
+                  + (modifiers.HasFlag(KeyModifiers.Meta) ? "Meta + " : "")
+                  + e.Key;
+        if (shortcuts.Count == 10) shortcuts.Dequeue();
+        shortcuts.Enqueue(label);
+        ControlHistory.Text = string.Join("\n", shortcuts);
+    }
+
     void Shortcut(object? sender, KeyEventArgs e)
     {
         if (e.Source is TextBox) return;
@@ -223,6 +272,26 @@ public partial class MainView : UserControl
             _ => null
         } :
             e.Key switch { Key.Escape or Key.Enter or Key.Q => "Select", Key.W => "Move", Key.E => "Rotate", Key.R => "Scale", Key.Delete => "Delete", Key.F => "Fit", Key.I => "Key", Key.Space => "Play", Key.Left => "Prev", Key.Right => "Next", _ => null };
-        if (action != null) { e.Handled = true; Run(action); }
+        if (action == null) return;
+        e.Handled = true;
+        if (timeline.EditingKeys && action is "Cut" or "Copy" or "Paste" or "Duplicate" or "Delete")
+        {
+            // Even an empty cell must never fall through to a destructive scene command.
+            if (timeline.EditKeys(action) && ControlHistory.IsVisible) ShowShortcut(e);
+            return;
+        }
+        bool available = action switch
+        {
+            "Undo" => undo.Count > 0,
+            "Redo" => redo.Count > 0,
+            "Cut" or "Copy" or "Duplicate" => selected.Count > 0,
+            "Delete" => modelSelected || selected.Count > 0,
+            "Paste" => clipboard.Count > 0,
+            "Select All" => model.Items.Any(Allows),
+            _ => true
+        };
+        if (!available) return;
+        if (ControlHistory.IsVisible) ShowShortcut(e);
+        Run(action);
     }
 }

@@ -32,6 +32,7 @@ public partial class MainView
                 if (n is "Nodes" or "Edges" or "Muscles" or "Triangle" or "Capsule")
                     foreach (var camera in cameras) camera.ResetGhosts();
                 if (!show.Add(n)) show.Remove(n);
+                if (n == "Show Control") ControlHistory.IsVisible = show.Contains(n);
                 else if (n == "Center of Mass") foreach (var camera in cameras.Take(windows)) camera.RevealGround();
             }
             else switch (n)
@@ -51,11 +52,17 @@ public partial class MainView
                     case "GitHub": case "Check for Updates…": await Owner.Launcher.LaunchUriAsync(new Uri(link + (n == "GitHub" ? "" : "/releases/latest"))); break;
                     case "Credits": await Dialog(n, "Gymnast Tool Suite · FlipThoseTitle\nBuilt with Avalonia and AssimpNetter.\nVector and Shadow Fight 2 are games by Nekki."); break;
                     case "Preferences…":
-                        var degrees = new NumericUpDown { Minimum = -80, Maximum = 80, Value = (decimal)angle };
-                        var fps = new NumericUpDown { Minimum = 1, Maximum = 240, Value = scene.Fps };
-                        if (await Dialog("Preferences", "Shadow angle from vertical (degrees)", "Apply", new StackPanel { Children = { degrees, new TextBlock { Text = "Playback speed (fps)" }, fps, new TextBlock { Text = "Renderer  ·  " + cameras[0].Renderer, TextWrapping = TextWrapping.Wrap } } }))
+                        Stop();
+                        var settings = new PreferencesWindow(scene.Fps, angle, cameras[0].Renderer);
+                        double original = angle;
+                        settings.Preview = value => { angle = value; Draw(); };
+                        bool applied = await settings.ShowDialog<bool>(Owner);
+                        angle = applied ? settings.Angle : original;
+                        if (applied && scene.Fps != settings.Fps)
                         {
-                            Record(); angle = (double)(degrees.Value ?? 0); scene.Fps = (int)(fps.Value ?? SceneData.DefaultFps); Refresh();
+                            Record();
+                            scene.Fps = settings.Fps;
+                            UpdateTitle();
                         }
                         break;
                     case "Cut": case "Copy": case "Paste": case "Delete": case "Duplicate": case "Select All": case "Create MacroNode": case "Create CenterOfMass": Edit(n); break;
@@ -70,7 +77,7 @@ public partial class MainView
         Stop(); var storage = Owner.StorageProvider;
         bool open = n is "Open…" or "Model…" or "Merge into model…" or "Animation…";
         string ext = n switch { "Model…" or "Merge into model…" => "xml;obj;fbx", "Animation…" => "bin;bytes", "New Scene" or "Save" or "Save as…" or "Open…" => "gts", "Active XML only" => "xml", _ => n.ToLowerInvariant() };
-        var type = new FilePickerFileType(ext.ToUpperInvariant()) { Patterns = ext.Split(';').Select(x => "*." + x).ToArray() };
+        var type = new FilePickerFileType(ext == "gts" ? "Gymnast Tool Suite" : ext.ToUpperInvariant()) { Patterns = ext.Split(';').Select(x => "*." + x).ToArray() };
         string? path = null;
         if (n is "New Scene" or "Open…" && !await Confirm()) return;
         if (open) path = (await storage.OpenFilePickerAsync(new() { Title = n, FileTypeFilter = [type], AllowMultiple = false })).FirstOrDefault()?.TryGetLocalPath();

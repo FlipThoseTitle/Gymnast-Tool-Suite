@@ -107,7 +107,7 @@ internal partial class Viewport : Surface
             horizon = (Forward.Y < 0) != inverted ? 0 : H;
         horizon = Clamp(horizon, 0, H);
         c.DrawRectangle(Brush.Parse("#C8C8C8"), null, inverted ? new Rect(0, 0, W, horizon) : new Rect(0, horizon, W, H - horizon));
-        if (Show("Grid Floor"))
+        if (Show("Grid"))
         {
             var grid = new Pen(Brush.Parse(ortho ? "#85939393" : "#939393"), .8);
             var perimeter = new Pen(Brush.Parse("#858585"), 1.15);
@@ -202,6 +202,13 @@ internal partial class Viewport : Surface
                     if ((i & bit) == 0) c.DrawLine(pen, P(origin + Corner(i)), P(origin + Corner(i | bit)));
             }
             else c.DrawEllipse(Brushes.Black, null, mouse, 4, 4);
+            if (ui.tool == "Triangle tool" && ui.chain.Count >= 2)
+            {
+                var startPoint = P(ui.chain[^2].Position);
+                var b = P(ui.chain[^1].Position);
+                Poly(c, new SolidColorBrush(Color.FromArgb(45, 55, 110, 200)), startPoint, b, mouse);
+                c.DrawLine(new Pen(Brushes.RoyalBlue, 2), startPoint, b);
+            }
             foreach (var x in ui.chain.TakeLast(ui.tool == "Triangle tool" ? 2 : 1)) c.DrawLine(new Pen(ui.tool == "Muscle" ? Brushes.Red : ink, 1.7), P(x.Position), mouse);
         }
         Label(c, ortho ? "Orthographic" : "Perspective", 13, 10);
@@ -327,7 +334,7 @@ internal partial class Viewport : Surface
             {
                 int alpha = ui.onion == 3 ? Max(10, 70 / (1 + Abs(now - f) / 3)) : 62;
                 if (gpu == null && ghosts.TryGetValue(f, out var saved)) { depth.Replay(saved, alpha); continue; }
-                bool capture = cachedRuns < 2_000_000 && ghosts.Count < 4096 && !middle && !right && !turn.IsEnabled;
+                bool capture = cachedRuns < 2_000_000 && ghosts.Count < 4096 && !right && !turn.IsEnabled;
                 depth.BeginMask(alpha, capture: capture);
                 if (gpu?.Replay(f) == true) continue;
                 foreach (var (m, items, _) in animated) DrawPose(m, items, m.Positions(f), true);

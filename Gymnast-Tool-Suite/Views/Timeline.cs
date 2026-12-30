@@ -16,7 +16,10 @@ internal class Surface : Control
 }
 internal sealed class Timeline(MainView ui) : Surface
 {
-    const int LabelWidth = 178, RulerHeight = 22, RowHeight = 28, MinCell = 7;
+    const int LabelWidth = 178, RulerHeight = 28, EndSpace = 94, RowHeight = 28, MinCell = 7;
+    static readonly IBrush BeyondEnd = Brush.Parse("#D4D4D4");
+    static readonly IBrush EndLine = Brush.Parse("#A45400");
+    static readonly IBrush EndFlag = Brush.Parse("#FFCA70");
     static readonly IBrush Paper = Brush.Parse("#F0F0F0");
     static readonly IBrush Lavender = Brush.Parse("#C6C6E5");
     static readonly IBrush KeyBlue = Brush.Parse("#6567FF");
@@ -27,15 +30,17 @@ internal sealed class Timeline(MainView ui) : Surface
 
     (Model Model, Part Source)[] layers = [];
     readonly Dictionary<string, FormattedText> labels = [];
-    enum ActionMode { None, Scrub, Select }
+    enum ActionMode { None, Scrub, Select, Move }
     ActionMode mode;
-    int anchor = -1, tip = -1, previousAnchor = -1;
+    int anchor = -1, tip = -1;
     bool extend, remove;
     HashSet<int> original = [];
     string? hover;
-    Part? anchorLayer;
+    Part? selectionLayer;
+    int delta;
+    bool blocked;
     double WidthInView => ui.Scroll.Viewport.Width > 0 ? ui.Scroll.Viewport.Width : ui.Scroll.Bounds.Width;
-    double Cell => Math.Clamp((WidthInView - LabelWidth - 1) / (ui.scene.End + 1), MinCell, 16);
+    double Cell => Math.Clamp((WidthInView - LabelWidth - EndSpace) / (ui.scene.End + 1), MinCell, 16);
     double Offset => ui.Scroll.Offset.X;
     double Top => ui.Scroll.Offset.Y;
     double Boundary(int frame) => LabelWidth + Math.Round(frame * Cell);
@@ -51,8 +56,17 @@ internal sealed class Timeline(MainView ui) : Surface
 
     public void Resize()
     {
+        if (selectionLayer != ui.part)
+        {
+            ui.interval.Clear();
+            mode = ActionMode.None;
+            original.Clear();
+        }
+        selectionLayer = ui.part;
+        if (ui.interval.RemoveWhere(i => i > ui.scene.End) > 0) ui.UpdateRange();
+        ReleaseGrid();
         layers = ui.scene.Models.SelectMany(m => m.Parts.Where(p => p.Layer).Select(p => (m, p))).ToArray();
-        MinWidth = LabelWidth + MinCell * (ui.scene.End + 1) + 1;
+        MinWidth = LabelWidth + MinCell * (ui.scene.End + 1) + EndSpace;
         MinHeight = RulerHeight + RowHeight * layers.Length + 1;
         InvalidateVisual();
     }
@@ -61,7 +75,7 @@ internal sealed class Timeline(MainView ui) : Surface
     {
         double x = Boundary(ui.scene.Frame) - Offset;
         if (WidthInView <= LabelWidth) return;
-        if (x < LabelWidth || x + Cell > WidthInView - 1)
+        if (x < LabelWidth || x + Cell + (ui.scene.Frame == ui.scene.End ? EndSpace : 1) > WidthInView)
             ui.Scroll.Offset = new Vector(Math.Max(0, ui.scene.Frame * Cell - (WidthInView - LabelWidth) * .32), Top);
     }
 
@@ -107,12 +121,22 @@ internal sealed class Timeline(MainView ui) : Surface
         else DrawGrid(c, w, h, left, right, y0, bottom, first, last);
         using (c.PushClip(new Rect(left, Top, w - LabelWidth, h)))
         {
+            double limit = Boundary(ui.scene.End + 1);
+            if (limit < right)
+            {
+                Block(BeyondEnd, limit, Top, right - limit, h);
+                Block(EndLine, limit, Top, 2, h);
+                var flag = Text("End " + ui.scene.End);
+                double flagX = limit + 2;
+                Block(EndFlag, flagX, Top + 2, flag.Width + 10, 23);
+                c.DrawText(flag, new(flagX + 5, Top + 5));
+            }
             // Ruler numbers use the same centers as the cells below. Keep the
             // playhead readable even at the first or final frame of a long clip.
             bool visible = cursor >= left && cursor < right;
             var number = Text(ui.scene.Frame.ToString(CultureInfo.InvariantCulture));
             double tagWidth = Math.Ceiling(number.Width) + 10;
-            double tagX = Math.Clamp(cursor - tagWidth / 2, left + 1, Math.Max(left + 1, right - tagWidth));
+            double tagX = Math.Clamp(cursor - tagWidth / 2, left + 1, Math.Max(left + 1, Math.Min(right, limit) - tagWidth));
             for (int i = first; i <= last; i++)
             {
                 double x = Center(i);
@@ -123,15 +147,15 @@ internal sealed class Timeline(MainView ui) : Surface
                 if (i == 0) tx = Math.Max(tx, LabelWidth + 1);
                 if (i == ui.scene.End) tx = Math.Min(tx, Boundary(i + 1) - tick.Width - 1);
                 if (visible && tx < tagX + tagWidth + 2 && tx + tick.Width > tagX - 2) continue;
-                c.DrawText(tick, new(tx, Top));
+                c.DrawText(tick, new(tx, Top + 4));
             }
             if (visible)
             {
                 Block(Brushes.Black, cursor - 1, Top, 2, h);
-                Block(Brushes.Black, tagX, Top, tagWidth, 17);
+                Block(Brushes.Black, tagX, Top, tagWidth, 21);
                 c.DrawText(new FormattedText(ui.scene.Frame.ToString(CultureInfo.InvariantCulture),
-                    CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Face, 12, Brushes.White), new(tagX + 5, Top));
-                Poly(c, Brushes.Black, new(cursor - 4, Top + 17), new(cursor + 4, Top + 17), new(cursor, y0));
+                    CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Face, 12, Brushes.White), new(tagX + 5, Top + 2));
+                Poly(c, Brushes.Black, new(cursor - 4, Top + 21), new(cursor + 4, Top + 21), new(cursor, y0));
             }
         }
     }
@@ -166,7 +190,7 @@ internal sealed class Timeline(MainView ui) : Surface
             using (c.PushClip(new Rect(left, y0, w - LabelWidth, Math.Max(0, h - RulerHeight))))
             {
                 if (layers.Length == 0)
-                    c.DrawText(Text("Drag a source from Hierarchy here or click + Layer"), new(left + 10, y0 + 8));
+                    c.DrawText(Text("Drag from Hierarchy or click +"), new(left + 10, y0 + 8));
                 for (int row = firstRow; row <= lastRow; row++)
                 {
                     int y = RulerHeight + row * RowHeight;
@@ -188,8 +212,12 @@ internal sealed class Timeline(MainView ui) : Surface
                     }
                     if (active && ui.interval.Count != 0)
                         for (int i = first; i <= last; i++)
-                            if (ui.interval.Contains(i))
-                                Block(Selection, Boundary(i), y, Boundary(i + 1) - Boundary(i), 7);
+                            if (mode == ActionMode.Move ? original.Contains(i - delta) : ui.interval.Contains(i))
+                            {
+                                var mark = mode != ActionMode.Move ? Selection : blocked ? Brushes.Red : Brushes.LimeGreen;
+                                Block(mark, Boundary(i), y, Boundary(i + 1) - Boundary(i), 7);
+                                Block(mark, Boundary(i), y + RowHeight - 4, Boundary(i + 1) - Boundary(i), 4);
+                            }
                     Block(GridInk, start, y, finish - start, 1);
                     Block(GridInk, start, y + RowHeight, finish - start, 1);
                 }
@@ -199,58 +227,187 @@ internal sealed class Timeline(MainView ui) : Surface
             }
         }
         Block(Brushes.White, Offset, Top, w, RulerHeight);
-        c.DrawText(Text("Model  /  Source"), new(Offset + 8, Top + 2));
+        c.DrawText(Text("Model"), new(Offset + 8, Top + 5));
         Block(GridInk, Offset, y0 - 1, w, 1);
         Block(GridInk, left, Top, 1, h);
     }
+    internal bool EditingKeys { get; set; }
+    (int Offset, Pose Pose)[] clipboard = [];
+
+    static Pose ClonePose(Pose pose) => new() { Flag = pose.Flag, Points = new(pose.Points) };
+
+    internal bool EditKeys(string command)
+    {
+        if (mode != ActionMode.None) return false;
+        var keys = ui.part.Keys;
+        if (command == "Paste")
+        {
+            if (clipboard.Length == 0) return false;
+            var names = ui.part.Nodes.Select(n => n.Name).ToHashSet();
+            if (clipboard.Any(key => !names.IsSupersetOf(key.Pose.Points.Keys))) return false;
+            return PlaceKeys(clipboard, ui.scene.Frame, false);
+        }
+        var frames = ui.interval.Where(keys.ContainsKey).Order().ToArray();
+        if (frames.Length == 0) return false;
+        if (command != "Delete")
+        {
+            var copies = frames.Select(i => (Offset: i - frames[0], Pose: ClonePose(keys[i]))).ToArray();
+            if (command == "Duplicate") return PlaceKeys(copies, frames[^1] + 1, true);
+            clipboard = copies;
+        }
+        if (command is "Cut" or "Delete") ui.DeleteKeys(frames);
+        return true;
+    }
+
+    bool PlaceKeys((int Offset, Pose Pose)[] copies, int start, bool insert)
+    {
+        var keys = ui.part.Keys;
+        int span = copies[^1].Offset + 1;
+        int last = start + span - 1;
+        // Make space on dense imported clips without overwriting the next pose.
+        bool shift = insert && copies.Any(key => keys.ContainsKey(start + key.Offset));
+        if (shift) last = Math.Max(last, keys.Keys[^1] + span);
+        if (last > 100000) return false;
+        ui.Record();
+        if (shift)
+        {
+            var shifted = new SortedList<int, Pose>(keys.Count + copies.Length);
+            foreach (var (frame, pose) in keys) shifted.Add(frame < start ? frame : frame + span, pose);
+            ui.part.Keys = keys = shifted;
+        }
+        ui.interval.Clear();
+        foreach (var (offset, pose) in copies)
+        {
+            keys[start + offset] = ClonePose(pose);
+            ui.interval.Add(start + offset);
+        }
+        ui.part.Layer = true;
+        ui.scene.End = Math.Max(ui.scene.End, last);
+        ui.Seek(start);
+        ui.Refresh();
+        Follow();
+        return true;
+    }
+
+    void Menu(bool label)
+    {
+        ContextMenu menu = new();
+        void Add(string title, Action action)
+        {
+            var item = new MenuItem { Header = title };
+            item.Click += (_, _) => action();
+            menu.Items.Add(item);
+        }
+        if (label)
+        {
+            if (ui.part.Keys.Count > 0)
+            {
+                Add("Select all keys", () => { ui.interval.Clear(); ui.interval.UnionWith(ui.part.Keys.Keys); ui.Draw(); });
+                Add("Delete all keys", () => ui.DeleteKeys(ui.part.Keys.Keys));
+            }
+            Add("Remove layer from timeline", () =>
+            {
+                ui.Record();
+                ui.part.Layer = false;
+                ui.interval.Clear();
+                ui.Refresh();
+            });
+        }
+        else
+        {
+            if (!ui.interval.All(ui.part.Keys.ContainsKey)) Add("Fill missing keys", () => ui.Run("Key"));
+            if (ui.interval.Any(ui.part.Keys.ContainsKey))
+            {
+                Add("Copy keys", () => EditKeys("Copy"));
+                Add("Cut keys", () => EditKeys("Cut"));
+                Add("Duplicate keys", () => EditKeys("Duplicate"));
+                Add("Delete selected keys", () => EditKeys("Delete"));
+            }
+            if (clipboard.Length > 0) Add("Paste keys at playhead", () => EditKeys("Paste"));
+            Add("Clear selection", () => { ui.interval.Clear(); ui.Draw(); });
+        }
+        menu.Open(this);
+    }
+
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
-        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        var p = e.GetPosition(this);
         if (mode != ActionMode.None) return;
+        EditingKeys = true;
+        var buttons = e.GetCurrentPoint(this).Properties;
+        var p = e.GetPosition(this);
         bool ruler = p.Y < Top + RulerHeight;
+        bool label = p.X < LabelWidth + Offset;
         int row = Row(p);
-        if (!ruler && (row < 0 || row >= layers.Length))
+        if (ruler && (label || !buttons.IsLeftButtonPressed)) return;
+        if ((!ruler && (row < 0 || row >= layers.Length)) || p.X >= Boundary(ui.scene.End + 1))
         {
-            ui.interval.Clear();
-            previousAnchor = -1;
-            ui.Draw();
+            if (buttons.IsLeftButtonPressed) { ui.interval.Clear(); ui.Draw(); }
             return;
         }
-        if (!ruler && (ui.part != layers[row].Source || p.X < LabelWidth + Offset))
-        {
-            ui.Stop();
-            ui.Activate(layers[row].Model, layers[row].Source);
-            previousAnchor = -1;
-        }
-        if (p.X < LabelWidth + Offset || p.X >= Boundary(ui.scene.End + 1)) return;
         ui.Stop();
+        if (!ruler && ui.part != layers[row].Source) ui.Activate(layers[row].Model, layers[row].Source);
         e.Handled = true;
-        e.Pointer.Capture(this);
-        tip = Frame(p);
-        if (ruler)
+        tip = anchor = Frame(p);
+        if (buttons.IsRightButtonPressed)
         {
-            mode = ActionMode.Scrub;
-            ui.Seek(tip);
+            if (!label && !ui.interval.Contains(tip)) { ui.interval.Clear(); ui.interval.Add(tip); }
+            ui.Draw();
+            Menu(label);
             return;
         }
-        mode = ActionMode.Select;
-        extend = e.KeyModifiers.HasFlag(KeyModifiers.Control);
-        bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift) && previousAnchor >= 0 && anchorLayer == ui.part;
-        anchorLayer = ui.part;
-        anchor = shift ? Math.Min(previousAnchor, ui.scene.End) : tip;
-        previousAnchor = anchor;
-        original.Clear();
-        if (extend) original.UnionWith(ui.interval);
-        remove = extend && original.Contains(anchor);
-        if (extend || shift) SelectSpan();
-        else { ui.interval.Clear(); ui.UpdateRange(); }
-        if (!extend && !shift)
+        if (label) { ui.interval.Clear(); ui.Draw(); return; }
+        if (buttons.IsMiddleButtonPressed)
         {
-            ui.Seek(tip);
-            if (e.ClickCount == 2) ui.Run("Key");
+            if (!ui.part.Keys.ContainsKey(anchor)) return;
+            if (!ui.interval.Contains(anchor)) { ui.interval.Clear(); ui.interval.Add(anchor); }
+            original.Clear();
+            original.UnionWith(ui.interval.Where(ui.part.Keys.ContainsKey));
+            mode = ActionMode.Move;
+            delta = 0;
+            blocked = false;
         }
-        else ui.Draw();
+        else if (buttons.IsLeftButtonPressed)
+        {
+            mode = ruler ? ActionMode.Scrub : ActionMode.Select;
+            if (ruler) ui.Seek(tip);
+            else
+            {
+                extend = (e.KeyModifiers & (KeyModifiers.Shift | KeyModifiers.Control)) != 0;
+                original.Clear();
+                if (extend) original.UnionWith(ui.interval);
+                remove = extend && original.Contains(anchor);
+                SelectSpan();
+                if (!extend) ui.Seek(tip);
+                if (e.ClickCount == 2 && !extend) ui.Run("Key");
+            }
+        }
+        else return;
+        e.Pointer.Capture(this);
+        ui.Draw();
+    }
+
+    void PreviewMove(int frame)
+    {
+        delta = Math.Clamp(frame - anchor, -original.Min(), ui.scene.End - original.Max());
+        blocked = original.Any(i => ui.part.Keys.ContainsKey(i + delta) && !original.Contains(i + delta));
+        InvalidateVisual();
+    }
+
+    void CommitMove()
+    {
+        if (blocked || delta == 0 || !original.All(ui.part.Keys.ContainsKey)) return;
+        var keys = ui.part.Keys;
+        var moving = original.Select(i => (Frame: i, Pose: keys[i])).ToArray();
+        ui.Record();
+        foreach (var key in moving) keys.Remove(key.Frame);
+        ui.interval.Clear();
+        foreach (var key in moving)
+        {
+            keys.Add(key.Frame + delta, key.Pose);
+            ui.interval.Add(key.Frame + delta);
+        }
+        ui.Seek(anchor + delta);
+        ui.Refresh();
     }
 
     void SelectSpan()
@@ -272,7 +429,7 @@ internal sealed class Timeline(MainView ui) : Surface
             int i = Row(p);
             string? hint = p.Y < Top + RulerHeight ? "Drag the ruler to scrub without changing the selection"
                 : i >= 0 && i < layers.Length ? layers[i].Model.Name + " / " + layers[i].Source.Name
-                    + "   ·   Drag to select a range, Ctrl-click to toggle frames" : null;
+                    + "   ·   Drag to select, Shift-click to toggle, middle-drag to move keys" : null;
             if (hint != hover) ToolTip.SetTip(this, hover = hint);
             return;
         }
@@ -280,6 +437,7 @@ internal sealed class Timeline(MainView ui) : Surface
         if (n == tip) return;
         tip = n;
         if (mode == ActionMode.Scrub) ui.Seek(tip);
+        else if (mode == ActionMode.Move) PreviewMove(tip);
         else
         {
             SelectSpan();
@@ -291,6 +449,11 @@ internal sealed class Timeline(MainView ui) : Surface
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         if (mode == ActionMode.None) return;
+        if (mode == ActionMode.Move)
+        {
+            PreviewMove(Frame(e.GetPosition(this)));
+            CommitMove();
+        }
         mode = ActionMode.None;
         original.Clear();
         e.Pointer.Capture(null);
@@ -301,6 +464,7 @@ internal sealed class Timeline(MainView ui) : Surface
     {
         mode = ActionMode.None;
         original.Clear();
+        InvalidateVisual();
         base.OnPointerCaptureLost(e);
     }
 }

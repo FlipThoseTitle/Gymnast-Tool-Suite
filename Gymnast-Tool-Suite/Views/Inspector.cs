@@ -114,9 +114,12 @@ public partial class MainView
         bool shared = selected.Count > 1 && masses.Count > 0;
         var source = part;
         var owner = model;
-        string heading = modelSelected ? owner.Name + "   ·   Model" : current == null ? owner.Name + "  /  " + source.Name :
-            (selected.Count > 1 ? selected.Count + " selected · Editing " : "") + current.Name + "   ·   " + current.Type;
-        Fields.Children.Add(Caption(heading, true));
+        if (modelSelected) Fields.Children.Add(Caption(owner.Name + "   ·   Model", true));
+        else if (current != null)
+        {
+            var prefix = selected.Count > 1 ? selected.Count + " selected · Editing " : "";
+            Fields.Children.Add(Caption(prefix + current.Name + "   ·   " + current.Type, true));
+        }
 
         void Field(string key, string text, Action<string>? set, string? title = null)
         {
@@ -257,9 +260,23 @@ public partial class MainView
             Field("Source", source.Name, s => source.Name = s);
             Field("Nodes", source.Nodes.Count().ToString(), null);
             if (source.Anchor != null) Fields.Children.Add(Btn("Detach from " + source.Anchor, () => { Record(); source.Anchor = null; source.Offsets.Clear(); Refresh(); }));
-            Fields.Children.Add(Btn("Import model…", () => Run("Model…")));
-            Fields.Children.Add(Btn("Merge into model…", () => Run("Merge into model…")));
-            Fields.Children.Add(Btn("Import animation…", () => Run("Animation…")));
+            var actions = new StackPanel { Margin = new(6, 7), Spacing = 4 };
+            void ImportButton(string title, string command, string hint)
+            {
+                var button = Btn("", () => Run(command));
+                button.Classes.Add("importAction");
+                button.Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, Spacing = 8,
+                    Children = { MenuIcon(command)!, new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center } }
+                };
+                ToolTip.SetTip(button, hint);
+                actions.Children.Add(button);
+            }
+            ImportButton("Import model…", "Model…", "Load a model from XML, OBJ or FBX");
+            ImportButton("Merge into model…", "Merge into model…", $"Add a source to {owner.Name}");
+            ImportButton("Import animation…", "Animation…", $"Load an animation for {owner.Name} / {source.Name}");
+            Fields.Children.Add(actions);
             return;
         }
 

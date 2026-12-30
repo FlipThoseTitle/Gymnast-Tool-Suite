@@ -23,8 +23,6 @@ public partial class MainView
     void Hierarchy(bool reveal = true, bool selectionOnly = false)
     {
         var focus = selected.LastOrDefault();
-        TreePath.Text = modelSelected ? model.Name : model.Name + "  /  " + part.Name + (focus == null ? "" : "  /  " + focus.Section);
-        ToolTip.SetTip(TreePath, TreePath.Text);
         object targetKey = modelSelected ? model : (object?)focus ?? part;
         if (selectionOnly && visibleRows.TryGetValue(targetKey, out var current))
         {
@@ -53,7 +51,7 @@ public partial class MainView
         bool Matches(Element e) => string.IsNullOrWhiteSpace(Search.Text) || (e.Name + " " + e.Type).Contains(Search.Text.Trim(), StringComparison.OrdinalIgnoreCase);
         var filtering = !string.IsNullOrWhiteSpace(Search.Text);
         Tree.Children.Clear();
-        Button Row(int level, string text, string suffix, Action click, bool active = false, object? key = null)
+        Button Row(int level, string text, string suffix, Action click, bool active = false, object? key = null, bool? collapsed = null)
         {
             var b = Btn("", click);
             b.HorizontalAlignment = HorizontalAlignment.Stretch; b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -68,6 +66,18 @@ public partial class MainView
             if (key != null) visibleRows[key] = (b, normal);
             b.Background = active ? selectedRow : normal;
             var name = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            if (collapsed is bool closed)
+            {
+                var arrow = new Avalonia.Controls.Shapes.Path
+                {
+                    Data = Geometry.Parse(closed ? "M1 0L9 5L1 10Z" : "M0 1L10 1L5 9Z"),
+                    Fill = Brush.Parse("#293443"),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                g.Children.Add(arrow);
+                name.Margin = new(16, 0, 0, 0);
+            }
             var badge = new TextBlock { Text = suffix, Foreground = Brush.Parse("#36415A"), Margin = new(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(badge, 1); g.Children.Add(name); g.Children.Add(badge); b.Content = g;
             b.Classes.Set("active", active); ToolTip.SetTip(b, text + "  " + suffix);
@@ -81,7 +91,7 @@ public partial class MainView
             if (filtering && !m.Items.Any(Matches)) continue;
             bool closed = folded.Contains(m) && !filtering;
             bool foldModel = false;
-            var root = Row(0, (closed ? "▸" : "▾") + "   " + m.Name, m.Parts.Count + (m.Parts.Count == 1 ? " source" : " sources"), () => { if (foldModel) Toggle(m); else SelectModel(m); }, m == model && modelSelected, m);
+            var root = Row(0, m.Name, m.Parts.Count + (m.Parts.Count == 1 ? " source" : " sources"), () => { if (foldModel) Toggle(m); else SelectModel(m); }, m == model && modelSelected, m, closed);
             root.AddHandler(PointerPressedEvent, (_, e) => foldModel = e.GetPosition(root).X < 23, Avalonia.Interactivity.RoutingStrategies.Tunnel);
             root.ContextRequested += (_, e) => { e.Handled = true; Actions(m, m.Parts[0], root: true).Open(root); };
             if (m == model && modelSelected) target = root;
@@ -91,12 +101,12 @@ public partial class MainView
                 if (filtering && !p.Items.Any(Matches)) continue;
                 bool hidden = folded.Contains(p) && !filtering;
                 bool arrow = false;
-                var b = Row(1, (hidden ? "▸" : "▾") + "   " + p.Name, p.Layer ? "◆ Layer" : "", () => { if (arrow) Toggle(p); else { folded.Remove(p); Activate(m, p); } }, p == part && focus == null && !modelSelected, p);
+                var b = Row(1, p.Name, p.Layer ? "◆ Layer" : "", () => { if (arrow) Toggle(p); else { folded.Remove(p); Activate(m, p); } }, p == part && focus == null && !modelSelected, p, hidden);
                 b.ContextRequested += (_, e) => { e.Handled = true; Actions(m, p).Open(b); };
                 if (p == part && focus == null && !modelSelected) target = b;
                 if (p == part && focus != null) { b.Background = Brush.Parse("#E3EEFD"); b.FontWeight = FontWeight.SemiBold; }
                 ToolTip.SetTip(b, m.Name + " / " + p.Name + "  ·  Drag to timeline");
-                b.AddHandler(PointerPressedEvent, (_, e) => arrow = e.GetPosition(b).X < 32, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+                b.AddHandler(PointerPressedEvent, (_, e) => arrow = e.GetPosition(b).X < 36, Avalonia.Interactivity.RoutingStrategies.Tunnel);
                 b.AddHandler(PointerReleasedEvent, (_, e) =>
                 {
                     if (new Rect(Roll.Bounds.Size).Contains(e.GetPosition(Roll))) { Layer(p); Activate(m, p); }
@@ -105,7 +115,7 @@ public partial class MainView
                 foreach (var group in p.Items.Where(Matches).GroupBy(x => x.Section))
                 {
                     var key = (p, group.Key); bool open = expanded.Contains(key) || filtering;
-                    var section = Row(2, (open ? "▾" : "▸") + "   " + group.Key, group.Count().ToString(), () => { if (!expanded.Add(key)) expanded.Remove(key); Hierarchy(false); });
+                    var section = Row(2, group.Key, group.Count().ToString(), () => { if (!expanded.Add(key)) expanded.Remove(key); Hierarchy(false); }, collapsed: !open);
                     section.ContextRequested += (_, e) =>
                     {
                         e.Handled = true;

@@ -6,10 +6,10 @@ namespace Gymnast_Tool_Suite.Views;
 internal partial class Viewport
 {
     Point down, last;
-    bool middle, drag, recorded;
+    bool drag, recorded;
     V axis, pivot, hover;
     Point? gizmo;
-    bool right, boxing, extendBox, hoverCenter, panned;
+    bool right, boxing, extendBox, hoverCenter, navigated;
     Rect Box => new(Math.Min(down.X, mouse.X), Math.Min(down.Y, mouse.Y), Abs(down.X - mouse.X), Abs(down.Y - mouse.Y));
     V Placement(Point p) => World(p, ui.chain.LastOrDefault()?.Position ?? (Abs(Forward.Y) > .9999f ? V.Zero : center));
     static V Corner(int i) => new((i & 1) * 30 - 15, (i & 2) * 15 - 15, (i & 4) * 7.5f - 15);
@@ -119,10 +119,8 @@ internal partial class Viewport
     {
         Focus(); down = last = mouse = e.GetPosition(this);
         var buttons = e.GetCurrentPoint(this).Properties;
-        if (buttons.IsRightButtonPressed) { right = true; panned = false; e.Pointer.Capture(this); e.Handled = true; return; }
+        if (buttons.IsRightButtonPressed) { turn.Stop(); right = true; navigated = false; e.Pointer.Capture(this); e.Handled = true; return; }
         bool shortcut = buttons.IsMiddleButtonPressed && ui.tool is "Move" or "Rotate" or "Scale" && ui.selected.Count > 0 && e.KeyModifiers == KeyModifiers.None;
-        middle = buttons.IsMiddleButtonPressed && !shortcut;
-        if (middle) { turn.Stop(); e.Pointer.Capture(this); return; }
         if (!buttons.IsLeftButtonPressed && !shortcut) return;
         ui.Stop();
         Vector delta = down - Nav;
@@ -146,7 +144,7 @@ internal partial class Viewport
         var (m, x) = transform ? (null, null) : Hit(down);
         if (Creating)
         {
-            ui.Record(); ui.modelSelected = false; Place(x, mouse);
+            ui.Record(); ui.modelSelected = false; Place(x, mouse, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
             if (ui.tool is "Edge" or "Muscle" or "Capsule tool" && ui.chain.Count > 0) { drag = true; e.Pointer.Capture(this); }
             ui.Refresh(); return;
         }
@@ -188,16 +186,20 @@ internal partial class Viewport
     {
         mouse = e.GetPosition(this); var diff = mouse - last; last = mouse;
         if (boxing) { InvalidateVisual(); return; }
-        if (middle || right)
+        if (right)
         {
-            if (right)
+            // A short right click opens the menu. Only a drag controls the camera.
+            if (!navigated && ((Vector)(mouse - down)).Length < 4) return;
+            if (!navigated) diff = mouse - down;
+            navigated = true;
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
+                zoom = Clamp(zoom * (float)Exp(-diff.Y * .01), .002f, 1000);
+            else if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
             {
-                if (!panned && ((Vector)(mouse - down)).Length < 4) return;
-                if (!panned) diff = mouse - down;
-                panned = true; center -= Right * (float)diff.X / zoom - Up * (float)diff.Y / zoom;
+                yaw -= (float)diff.X * .008f;
+                pitch = MathF.IEEERemainder(pitch + (float)diff.Y * .008f, MathF.Tau);
             }
-            else if (e.KeyModifiers.HasFlag(KeyModifiers.Control)) zoom = Clamp(zoom * (float)Exp(-diff.Y * .01), .002f, 1000);
-            else { yaw -= (float)diff.X * .008f; pitch = MathF.IEEERemainder(pitch + (float)diff.Y * .008f, MathF.Tau); }
+            else center -= Right * (float)diff.X / zoom - Up * (float)diff.Y / zoom;
             InvalidateVisual(); return;
         }
         if (Creating) { InvalidateVisual(); return; }
@@ -234,7 +236,7 @@ internal partial class Viewport
         if (right)
         {
             right = false; e.Pointer.Capture(null); e.Handled = true;
-            if (!panned)
+            if (!navigated)
             {
                 var (m, x) = Hit(mouse);
                 if (m != null && x != null && !ui.selected.Contains(x)) ui.Activate(m, m.Parts.First(p => p.Items.Contains(x)), x);
@@ -248,19 +250,19 @@ internal partial class Viewport
             if (((Vector)(mouse - down)).Length > 3) BoxSelect();
             InvalidateVisual(); return;
         }
-        if (middle) { middle = false; e.Pointer.Capture(null); InvalidateVisual(); return; }
+        if (e.InitialPressMouseButton == MouseButton.Middle && !drag) return;
         if (drag && Creating && ((Vector)(e.GetPosition(this) - down)).Length > 5)
         {
             mouse = e.GetPosition(this); Place(Hit(mouse).Item2, mouse); ui.Run("Select");
         }
         if (recorded) foreach (var p in ui.model.Parts.Where(p => p.Layer && p.Nodes.Any(n => initial.TryGetValue(n, out var v) && n.Position != v))) p.Key(ui.scene.Frame);
         bool changed = recorded || Creating;
-        middle = drag = recorded = false; e.Pointer.Capture(null);
+        drag = recorded = false; e.Pointer.Capture(null);
         (hover, hoverCenter) = Handle(mouse);
         if (changed) ui.Refresh(); else ui.Draw();
     }
-    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) { right = boxing = middle = drag = false; }
-    void Place(Element? hit, Point p)
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) { right = boxing = drag = false; }
+    void Place(Element? hit, Point p, bool redirect = false)
     {
         var list = ui.part.Items; var chain = ui.chain; var names = ui.model.Index().Keys.ToHashSet();
         Element Add(string type, V pos = default, string? name = null)
@@ -290,9 +292,27 @@ internal partial class Viewport
         if (ui.tool == "Node" || chain.LastOrDefault() == node) return;
         if (ui.tool == "Triangle tool")
         {
-            if (chain.Count >= 3 && hit != null) { if (chain[^2] == node) (chain[^1], chain[^2]) = (chain[^2], chain[^1]); else chain[^1] = node; return; }
-            if (chain.TakeLast(2).Contains(node)) return;
-            if (chain.Count >= 2) Tri(chain[^2], chain[^1], node);
+            if (chain.Count >= 2)
+            {
+                var a = chain[^2];
+                var b = chain[^1];
+                if (node == a) { (chain[^2], chain[^1]) = (b, a); return; }
+                // An existing vertex continues the strip just like a new one.
+                // Shift-click changes the active edge without creating a face.
+                if (hit != null)
+                {
+                    var namesOfFace = new HashSet<string> { a.Name, b.Name, node.Name };
+                    if (redirect || ui.model.Items.Any(t => t.Type == "Triangle" &&
+                        namesOfFace.SetEquals([t["Node1"], t["Node2"], t["Node3"]])))
+                    {
+                        chain[^1] = node;
+                        return;
+                    }
+                }
+                // Adjacent faces traverse their shared edge in opposite directions.
+                if (chain.Count % 2 == 0) Tri(a, b, node);
+                else Tri(b, a, node);
+            }
             chain.Add(node); return;
         }
         if (chain.Count > 0)

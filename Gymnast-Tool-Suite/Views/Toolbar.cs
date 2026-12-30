@@ -13,24 +13,72 @@ public partial class MainView
     static readonly string[] filters = ["Free selection", "Nodes only", "Edges only", "Figures only"];
     internal string filter = filters[0];
     internal bool Allows(Element e) => filter == filters[0] || filter == e.Section + " only";
-    static readonly string[] toggles = ["Nodes", "Edges", "Muscles", "Triangle", "Capsule", "-", "Center of Mass", "Trajectory Path", "Onion Skin", "Grid Floor", "Origin Axis", "-", "Silhouette Mode", "Shadow"];
+    static readonly string[] toggles = ["Nodes", "Edges", "Muscles", "Triangle", "Capsule", "-", "Center of Mass", "Trajectory Path", "Onion Skin", "Grid", "Origin Axis", "-", "Silhouette Mode", "Shadow", "-", "Show Control"];
+    static Control? MenuIcon(string name)
+    {
+        string? path = name switch
+        {
+            "New Scene" => "M3 1H10L14 5V15H3Z M10 1V5H14M6 10H11M8.5 7.5V12.5",
+            "Open…" => "M1 13V3H6L8 5H13V7M1 13L4 7H15L12 13Z",
+            "Save" => "M2 2H12L14 4V14H2Z M5 2V6H11V2M5 14V9H11V14",
+            "Save as…" => "M7 14H2V2H12L14 4M5 2V6H10V2M8 15L9 12L14 7L16 9L11 14Z",
+            "Import" => "M8 1V11M4 7L8 11L12 7M2 10V14H14V10",
+            "Export" => "M8 11V1M4 5L8 1L12 5M2 10V14H14V10",
+            "Model" or "Model…" or "OBJ" or "FBX" => "M1 4L8 1L15 4V12L8 15L1 12Z M1 4L8 7L15 4M8 7V15",
+            "Merge into model…" => "M2 2H12V7M2 2V12H7M7 7H15V15H7Z M11 9V13M9 11H13",
+            "Animation" or "Animation…" or "Bin" or "Bytes" => "M1 2H15V14H1Z M6 5L11 8L6 11Z",
+            "XML" or "Active XML only" => "M5 4L1 8L5 12M11 4L15 8L11 12M10 2L6 14",
+            "Quit" => "M7 2H2V14H7M6 8H15M11 4L15 8L11 12",
+            "Undo" => "M1 6H10Q15 6 14 13M5 2L1 6L5 10",
+            "Redo" => "M15 6H6Q1 6 2 13M11 2L15 6L11 10",
+            "Cut" => "M6 11L14 1M10 11L2 1M6 12A2.4 2.4 0 1 0 6 13Z M10 12A2.4 2.4 0 1 1 10 13Z",
+            "Copy" => "M4 11H1V1H10V4M5 5H14V15H5Z M7 8H12M7 11H12",
+            "Paste" => "M5 3H2V15H14V3H11M5 1H11V5H5Z M5 8H11M5 11H10",
+            "Delete" => "M1 4H15M6 4V1H10V4M3 4L4 15H12L13 4M6 6V12M10 6V12",
+            "Duplicate" => "M4 11H1V1H10V4M5 5H15V15H5Z M10 7V13M7 10H13",
+            "Select All" => "M1 5V1H5M11 1H15V5M1 11V15H5M11 15H15V11M5 5H11V11H5Z",
+            "Create MacroNode" or "Figures only" => "M8 1L1 14H15Z M8 1V9L1 14M8 9L15 14",
+            "Create CenterOfMass" => "M3 8A5 5 0 1 0 13 8A5 5 0 1 0 3 8M8 0V16M0 8H16",
+            "Preferences…" => "M1 4H4M7 4H15M4 2H7V6H4Z M1 12H9M12 12H15M9 10H12V14H9Z",
+            "1 Window" => "M1 2H15V14H1Z",
+            "2 Windows" => "M1 2H15V14H1Z M8 2V14",
+            "4 Windows" => "M1 2H15V14H1Z M8 2V14M1 8H15",
+            "Free selection" => "M2 1L6 14L9 9L14 7Z",
+            "Nodes only" => "M3 8A5 5 0 1 0 13 8A5 5 0 1 0 3 8",
+            "Edges only" => "M5 11L11 5M5 12A2 2 0 1 0 5 13Z M11 3A2 2 0 1 1 11 4Z",
+            "GitHub" => "M4 4V12M12 4V6Q12 9 4 9M6 3A2 2 0 1 0 6 4ZM10 3A2 2 0 1 1 10 4ZM6 12A2 2 0 1 0 6 13Z",
+            "Credits" => "M5 5A3 3 0 1 0 11 5A3 3 0 1 0 5 5M2 15Q2 9 8 9Q14 9 14 15Z",
+            "Check for Updates…" => "M14 6A6 6 0 1 0 14 10M14 1V6H9",
+            _ => null
+        };
+        if (path == null) return null;
+        var canvas = new Canvas { Width = 16, Height = 16 };
+        canvas.Children.Add(new Avalonia.Controls.Shapes.Path
+        {
+            Data = Geometry.Parse(path), StrokeThickness = 1.35,
+            Stroke = name is "Quit" or "Delete" ? Brushes.Firebrick : Brush.Parse("#213959")
+        });
+        return canvas;
+    }
+
     void BuildMenu()
     {
         MenuItem Menu(string title, params object[] items)
         {
-            var m = new MenuItem { Header = title };
+            var m = new MenuItem { Header = title, Icon = MenuIcon(title) };
             foreach (var o in items)
             {
                 if (o is not string n) { m.Items.Add(o); continue; }
                 if (n == "-") { m.Items.Add(new Separator()); continue; }
                 var child = new MenuItem { Header = n };
+                if (title != "Display") child.Icon = MenuIcon(n);
                 if (title is "Display" or "Window" or "Mode") { child.ToggleType = MenuItemToggleType.CheckBox; checks[n] = child; }
                 child.Click += (_, _) => Run(n); m.Items.Add(child);
             }
             return m;
         }
         Menus.Items.Add(Menu("File", "New Scene", "Open…", "-", "Save", "Save as…", "-", Menu("Import", "Model…", "Merge into model…", "Animation…"), Menu("Export", Menu("Model", "XML", "Active XML only", "OBJ", "FBX"), Menu("Animation", "Bin", "Bytes")), "-", "Quit"));
-        Menus.Items.Add(Menu("Edit", "Undo", "Redo", "-", "Cut", "Copy", "Paste", "Delete", "Duplicate", "Select All", "-", "Create MacroNode", "Create CenterOfMass", "Preferences…"));
+        Menus.Items.Add(Menu("Edit", "Undo", "Redo", "-", "Cut", "Copy", "Paste", "Delete", "Duplicate", "Select All", "-", "Create MacroNode", "Create CenterOfMass", "-", "Preferences…"));
         Menus.Items.Add(Menu("Window", layouts)); Menus.Items.Add(Menu("Display", toggles)); Menus.Items.Add(Menu("Mode", filters));
         var version = typeof(MainView).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0];
         Menus.Items.Add(Menu("About", "GitHub", "Credits", "Check for Updates…", "-", new MenuItem { Header = $"Gymnast Tool Suite   {version}", IsEnabled = false }));
@@ -38,38 +86,62 @@ public partial class MainView
     static Border Divider() => new() { Width = 1, Height = 22, Background = Brush.Parse("#888888"), Margin = new(3, 0) };
     void Toolbar()
     {
-        string[] names = [.. modes.Take(4), "-", .. modes.Skip(4), "-", "Center of Mass", "Trajectory Path", "Grid Floor", "Silhouette Mode", "Shadow", "-", .. layouts, "-", .. skins, .. filters];
+        string[] names = [.. modes.Take(4), "-", .. modes.Skip(4), "-", "Center of Mass", "Trajectory Path", "Grid", "Origin Axis", "Silhouette Mode", "Shadow", "-", .. layouts, "Show Control", "-", .. skins, "-", .. filters];
         string[] icons = [
         "M3 2L8 20 11 13 18 10Z","M11 1V21M1 11H21M7 5L11 1 15 5M7 17L11 21 15 17M5 7L1 11 5 15M17 7L21 11 17 15",
         "M18 7A8 8 0 1 0 19 14M12 7H18V1","M3 12V19H10V12Z M11 11L20 2H13M20 2V9",
         "M5 11A6 6 0 1 0 17 11A6 6 0 1 0 5 11Z",
         "M6 16L16 6","M6 16L16 6","M6 16L16 6",
         "M3 13L15 3 19 19Z","M2 6L11 1 20 6V16L11 21 2 16Z M2 6L11 11 20 6M11 11V21",
-        "M4 4H18V18H4Z M11 6V16M6 11H16","M2 18Q8 -7 20 14","M1 18L6 4H16L21 18Z M11 4V18M4 11H18",
-        "M10 3A2 2 0 1 1 14 3A2 2 0 1 1 10 3M10 6L14 6 17 10 20 10 20 12 16 12 14 10 13 14 17 18 16 21 11 16 7 18 6 22 3 22 5 16 9 13 10 9 7 11 4 9 5 7 7 8Z",
+        "M11 4V18M4 11H18","M4 19C4 0 18 0 18 19","M1 18L6 4H16L21 18Z M11 4V18M4 11H18","",
+        "M8 3.5A2.6 2.6 0 1 0 13.2 3.5A2.6 2.6 0 1 0 8 3.5Z M9 6L16 5Q18 5 20 10L18 11L16 8L14 8L14 13L20 19Q21 21 18 21L12 15L8 17L8 21H5V16L10 12L9 9L5 12L1 9L2 7L5 9Z",
         "M6 11A5 5 0 1 1 16 11A5 5 0 1 1 6 11 M11 0V4M11 18V22M0 11H4M18 11H22M3 3L6 6M16 16L19 19M3 19L6 16M16 6L19 3",
-        "M1 3H21V19H1Z","M1 3H21V19H1Z M11 3V19","M1 2H21V20H1Z M11 2V20M1 11H21","","","","","M3 2L8 20 11 13 18 10Z","M5 11A6 6 0 1 0 17 11A6 6 0 1 0 5 11Z","M6 16L16 6","M3 13L15 3 19 19Z"];
+        "M1 3H21V19H1Z","M1 3H21V19H1Z M11 3V19","M1 2H21V20H1Z M11 2V20M1 11H21","M1 2H21V20H1Z M3 5H11M3 8H11M3 11H11M3 14H11","","","","","M3 2L8 20 11 13 18 10Z","M5 11A6 6 0 1 0 17 11A6 6 0 1 0 5 11Z","M6 16L16 6","M3 13L15 3 19 19Z"];
         int i = 0;
         foreach (var n in names)
         {
             if (n == "-") { Tools.Children.Add(Divider()); continue; }
             Canvas icon = new() { Width = 22, Height = 22 };
             var ink = Brush.Parse("#111111");
-            if (i == 7) icon.Children.Add(new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse("M6 16L16 6"), Stroke = Brushes.Gray, StrokeThickness = 11, StrokeLineCap = PenLineCap.Round });
-            if (icons[i] != "") icon.Children.Add(new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse(icons[i]), Stroke = i == 6 ? Brushes.Crimson : ink, StrokeThickness = i == 6 ? 2.5 : i is 13 or 8 or 25 ? .5 : 1.6, Fill = i is 0 or 13 or 22 ? ink : i is 8 or 25 ? Brushes.Gray : null });
+            if (n == "Capsule tool") icon.Children.Add(new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse("M6 16L16 6"), Stroke = Brushes.Gray, StrokeThickness = 11, StrokeLineCap = PenLineCap.Round });
+            var blue = Brush.Parse("#3434DF");
+            bool triangle = n is "Triangle tool" or "Figures only";
+            if (n == "Origin Axis")
+            {
+                void Axis(string path, IBrush color) => icon.Children.Add(new Avalonia.Controls.Shapes.Path
+                {
+                    Data = Geometry.Parse(path), Stroke = color, StrokeThickness = 2
+                });
+                Axis("M10 13L21 16", Brushes.Crimson);
+                Axis("M10 13V1", Brushes.ForestGreen);
+                Axis("M10 13L1 20", blue);
+            }
+            if (icons[i] != "") icon.Children.Add(new Avalonia.Controls.Shapes.Path
+            {
+                Data = Geometry.Parse(icons[i]),
+                Stroke = n switch
+                {
+                    "Muscle" => Brushes.Crimson,
+                    "Center of Mass" or "Trajectory Path" => blue,
+                    _ => ink
+                },
+                StrokeThickness = n == "Muscle" ? 2.5 : triangle || n == "Silhouette Mode" ? .5 : 1.6,
+                Fill = n is "Select" or "Silhouette Mode" or "Free selection" ? ink : triangle ? Brushes.Gray : null
+            });
             void Dot(double x, double y, double opacity = 1, bool solid = false)
             {
-                var dot = new Ellipse { Width = 6, Height = 6, Stroke = ink, StrokeThickness = 1.5, Fill = solid ? ink : Brushes.White, Opacity = opacity };
+                var dot = new Ellipse { Width = 6, Height = 6, Stroke = n == "Trajectory Path" ? blue : ink, StrokeThickness = 1.5, Fill = solid ? ink : Brushes.White, Opacity = opacity };
                 Canvas.SetLeft(dot, x - 3); Canvas.SetTop(dot, y - 3); icon.Children.Add(dot);
             }
-            if (i is 5 or 6 or 24) { Dot(4, 18); Dot(18, 4); }
-            if (i == 7) { Dot(6, 16); Dot(16, 6); }
-            if (i is 8 or 25) { Dot(3, 13); Dot(15, 3); Dot(19, 19); }
-            if (i == 10) { Dot(4, 4); Dot(18, 4); Dot(4, 18); Dot(18, 18); }
-            if (i == 11) { Dot(2, 18); Dot(10, 5); Dot(20, 14); }
-            if (i is >= 18 and < 22) { int count = i - 17; for (int j = 0; j < count; j++) Dot(11 + (j - (count - 1) * .5) * 5, 11, i == 20 && j != 1 ? .3 : i == 20 ? 1 : (j + 1d) / count, true); }
-            var b = Btn("", () => Run(n)); b.Content = new Viewbox { Width = 17, Height = 17, Child = icon }; b.Padding = new(3); if (i >= 22) b.Padding = new(5, 0);
-            ToolTip.SetTip(b, n.Replace(" tool", "")); buttons[n] = b; (i >= 22 ? ModeTools : Tools).Children.Add(b); i++;
+            if (n is "Edge" or "Muscle" or "Edges only") { Dot(4, 18); Dot(18, 4); }
+            if (n == "Capsule tool") { Dot(6, 16); Dot(16, 6); }
+            if (triangle) { Dot(3, 13); Dot(15, 3); Dot(19, 19); }
+            if (n == "Center of Mass") { Dot(4, 4); Dot(18, 4); Dot(4, 18); Dot(18, 18); }
+            if (n == "Trajectory Path") { Dot(4, 19); Dot(11, 5); Dot(18, 19); }
+            int count = Array.IndexOf(skins, n) + 1;
+            if (count > 0) { for (int j = 0; j < count; j++) Dot(11 + (j - (count - 1) * .5) * 5, 11, count == 3 && j != 1 ? .3 : count == 3 ? 1 : (j + 1d) / count, true); }
+            var b = Btn("", () => Run(n)); b.Content = new Viewbox { Width = 17, Height = 17, Child = icon }; b.Padding = new(3);
+            ToolTip.SetTip(b, n == "Triangle tool" ? "Triangle\nClick nodes to continue. Shift-click a node to redirect. Enter or Esc to finish." : n.Replace(" tool", "")); buttons[n] = b; Tools.Children.Add(b); i++;
         }
     }
 }
