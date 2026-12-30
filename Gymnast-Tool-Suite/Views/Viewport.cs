@@ -85,6 +85,11 @@ internal partial class Viewport : Surface
                 pts.Add(positions.Values.Aggregate(V.Min)); pts.Add(positions.Values.Aggregate(V.Max));
             }
         }
+        foreach (var cube in ui.scene.Models.SelectMany(m => m.Items).Where(n => n.Type == "Cube"))
+        {
+            pts.Add(cube.Position + Blocks.Size(cube)/2);
+            pts.Add(cube.Position - Blocks.Size(cube)/2);
+        }
         if (pts.Count == 0) { zoom = 2; center = new(0, 65, 0); return; }
         center = (pts.Aggregate(V.Min) + pts.Aggregate(V.Max)) / 2;
         double w = W > 1 ? W : ui.Bounds.Width - 245, h = H > 1 ? H : ui.Bounds.Height - 190;
@@ -217,6 +222,20 @@ internal partial class Viewport : Surface
         double displayScale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
         DrawScene(c);
         if (ui.PickingPivot) { DrawPivotNodes(c); return; }
+        foreach (var cube in ui.selected.Where(n => n.Type == "Cube" && n.F("Visible",1) != 0))
+        {
+            var size = Blocks.Size(cube);
+            var at = ui.Positions(ui.model)[cube.Name];
+            var outline = new Pen(gold,1.7);
+            V CornerAt(int i) => at + Blocks.Corner(Blocks.Faces[i],size);
+            for (int i=0;i<Blocks.Faces.Length;i+=4)
+            {
+                V first = CornerAt(i), b = CornerAt(i+1), d = CornerAt(i+3);
+                var normal = V.Cross(b-first,d-first);
+                if (V.Dot(normal,ortho ? Forward : first-center + Forward*(float)(H*1.45/zoom)) >= 0) continue;
+                for (int j=0;j<4;j++) GroundLine(c,outline,CornerAt(i+j),CornerAt(i+(j+1)%4));
+            }
+        }
         if (Show("Trajectory Path")) DrawTrails(c); else if (trailImage != null) ReleaseTrails();
         if (boxing && ((Vector)(mouse - down)).Length > 3)
             c.DrawRectangle(Brush.Parse("#223A7ACF"), new Pen(Brush.Parse("#245798"), 1), Box);
@@ -226,13 +245,20 @@ internal partial class Viewport : Surface
             c.DrawLine(new Pen(colors[2], 1), actual, mouse);
             c.DrawEllipse(null, new Pen(colors[2], 1), actual, 10, 10);
         }
-        if (ui.tool is "Move" or "Rotate" or "Scale" && ui.selected.Any(x => x.F("Visible", 1) != 0))
+        bool editable = ui.Mode == MainView.PhysicsMode.Off || ui.Mode == MainView.PhysicsMode.Live && ui.tool == "Move";
+        if (editable && ui.tool is "Move" or "Rotate" or "Scale" && ui.selected.Any(x => x.F("Visible", 1) != 0))
         {
             var set = ui.model.Vertices(ui.selected);
-            if (set.Count > 0)
+            if (set.Count > 0 && !(ui.tool == "Rotate" && set.Count == 1 && set.First().Type == "Cube"))
             {
                 var basis = GizmoAxes();
-                var pivot = ui.Pivot(set); var p = P(pivot); gizmo = p;
+                var pivot = ui.Pivot(set);
+                if (ui.Mode == MainView.PhysicsMode.Live)
+                {
+                    var positions = ui.Positions(ui.model);
+                    pivot = set.Aggregate(V.Zero,(sum,n) => sum+positions[n.Name])/set.Count;
+                }
+                var p = P(pivot); gizmo = p;
                 bool centerActive = drag ? axis == default : hoverCenter;
                 bool ballActive = drag ? trackball : hoverBall;
                 if (ui.tool == "Rotate")
@@ -292,7 +318,7 @@ internal partial class Viewport : Surface
                 }
             }
         }
-        if (!Creating)
+        if (!Creating && ui.Mode == MainView.PhysicsMode.Off)
             foreach (var margin in MarginHandles())
                 c.DrawEllipse(Brushes.White, new Pen(ink, 1.4), margin.Point, 5, 5);
         if (IsPointerOver && Creating)
@@ -300,6 +326,7 @@ internal partial class Viewport : Surface
             if (ui.tool == "Cube")
             {
                 var origin = Placement(mouse);
+                if (ui.scene.Ground) origin.Y = Max(15,origin.Y);
                 var pen = new Pen(ink, 1.25);
                 for (int i = 0; i < 8; i++) for (int bit = 1; bit <= 4; bit <<= 1)
                     if ((i & bit) == 0) c.DrawLine(pen, P(origin + Corner(i)), P(origin + Corner(i | bit)));
@@ -355,7 +382,7 @@ internal partial class Viewport : Surface
         float native = (float)(TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
         // Reserve software supersampling for static scenes. At 2x each animated
         // frame otherwise clears and copies four times as many pixels.
-        return software && native < 1.5 && W * H < 1300000 && !ui.Playing &&
+        return software && native < 1.5 && W * H < 1300000 && !ui.Playing && ui.Mode != MainView.PhysicsMode.Live &&
             !settle.IsEnabled && !turning.IsRunning && !recorded &&
             !ui.scene.Models.Any(m => m.Parts.Any(p => p.Keys.Count != 0)) ? 2 : native;
     }
@@ -566,7 +593,7 @@ internal partial class Viewport : Surface
                 hasCenter = true;
                 if (showMass && e.F("Visible", 1) != 0) centersOfMass.Add((m, e, pos[e.Name]));
             }
-            else if (e.Point && Show("Nodes") && e.F("Visible", 1) != 0)
+            else if (e.Point && e.Type != "Cube" && Show("Nodes") && e.F("Visible", 1) != 0)
                 nodes.Add((e, pos[e.Name], e.F("Fixed") != 0));
             else if (e.Type is "Edge" or "Muscle" && Show(e.Type == "Edge" ? "Edges" : "Muscles") &&
                      e.F("Visible", 1) != 0 && pos.TryGetValue(e["End1"], out var a) && pos.TryGetValue(e["End2"], out var b))
@@ -594,7 +621,7 @@ internal partial class Viewport : Surface
     {
         foreach (var (model, item, offset, a, b, c) in figures)
         {
-            depth.Object(model, item, ui.selected.Contains(item));
+            depth.Object(model, item, item.Type != "Cube" && ui.selected.Contains(item));
             if (offset < 0) depth.Triangle(a, b, c);
             else depth.Capsule(capsuleMesh.AsSpan(offset, DepthSurface.CapsuleSize));
         }
@@ -606,6 +633,20 @@ internal partial class Viewport : Surface
         bool surface = false;
         foreach (var e in items.Values)
         {
+            if (e.Type == "Cube" && e.F("Visible",1) != 0)
+            {
+                var size = Blocks.Size(e);
+                V CornerAt(int i) => d[e.Name] + Blocks.Corner(Blocks.Faces[i], size);
+                if (!prepare) depth.Object(m, e, ui.selected.Contains(e));
+                void Face(int i, int j, int k)
+                {
+                    if (prepare) figures.Add((m,e,-1,CornerAt(i),CornerAt(j),CornerAt(k)));
+                    else depth.Triangle(CornerAt(i),CornerAt(j),CornerAt(k));
+                }
+                for (int i = 0; i < Blocks.Faces.Length; i+=4) { Face(i,i+1,i+2); Face(i,i+2,i+3); }
+                surface = true;
+                continue;
+            }
             if (e.Type is not ("Triangle" or "Capsule") || !Show(e.Type) || e.F("Visible", 1) == 0) continue;
             if (e.Type == "Triangle" && d.TryGetValue(e["Node1"], out var a) && d.TryGetValue(e["Node2"], out var b) && d.TryGetValue(e["Node3"], out var c))
             {
@@ -645,7 +686,7 @@ internal partial class Viewport : Surface
             if (e.Point)
             {
                 bool com = e.Type == "CenterOfMass";
-                if (com || !Show("Nodes")) continue;
+                if (com || e.Type == "Cube" || !Show("Nodes")) continue;
                 depth.Object(m, e, active);
                 if (border) depth.Segment(d[e.Name], d[e.Name], dpi * (active ? 5 : 4), 0x111111);
                 else depth.Segment(d[e.Name], d[e.Name], dpi * (active ? 4 : 2.8f), contrast ? 0xffffff : 0x090909);

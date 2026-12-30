@@ -100,6 +100,7 @@ public partial class MainView
         if (action == AnimationAction.Cancel) return;
         var layers = new List<(Part Target, Part Clip)> { (part, clip) };
         if (extra != null) layers.Add((extra, other!));
+        bool shift = false;
         int start = 0, clipLength = clip.Keys.Count;
         if (action == AnimationAction.Add)
         {
@@ -113,8 +114,9 @@ public partial class MainView
                     foreach (var pose in source.Keys.Values)
                         foreach (var name in pose.Points.Keys) pose.Points[name] += offset;
             }
+            if (scene.Ground) Floor.Lift(layers.Select(l => l.Clip));
             int span = clip.Keys.Count;
-            bool shift = layers.Any(l => l.Target.Keys.Keys.Any(f => f >= start && f < start + span));
+            shift = layers.Any(l => l.Target.Keys.Keys.Any(f => f >= start && f < start + span));
             foreach (var (target, source) in layers)
             {
                 SortedList<int, Pose> keys = [];
@@ -124,6 +126,7 @@ public partial class MainView
                 source.Keys = keys;
             }
         }
+        else if (scene.Ground) Floor.Lift(layers.Select(l => l.Clip));
         var attached = layers.Where(l => l.Target.Anchor != null).Select(l => l.Target.Name).ToArray();
         if (attached.Length > 0 && !await Dialog("Detach anchored XML",
             $"Detach {string.Join(", ", attached)} so animation keys can control its nodes?", "Detach and import")) return;
@@ -131,6 +134,8 @@ public partial class MainView
         foreach (var (target, source) in layers)
         {
             target.Anchor = null; target.Offsets.Clear();
+            if (action == AnimationAction.Replace) target.Ragdoll.Clear();
+            else if (shift) target.Ragdoll = target.Ragdoll.Select(f => f < start ? f : f + clipLength).ToHashSet();
             target.Keys = source.Keys; target.Layer = true;
         }
         interval.Clear();

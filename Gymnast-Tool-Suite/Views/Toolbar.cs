@@ -12,7 +12,7 @@ public partial class MainView
     static readonly string[] layouts = ["1 Window", "2 Windows", "4 Windows"];
     static readonly string[] filters = ["Free selection", "Nodes only", "Edges only", "Figures only"];
     internal string filter = filters[0];
-    internal bool Allows(Element e) => filter == filters[0] || filter == e.Section + " only";
+    internal bool Allows(Element e) => filter == filters[0] || filter == e.Section + " only" || e.Type == "Cube" && filter == "Figures only";
     static readonly string[] toggles = ["Nodes", "Edges", "Muscles", "Triangle", "Capsule", "-", "Center of Mass", "Trajectory Path", "Onion Skin", "Grid", "Origin Axis", "-", "Silhouette Mode", "Shadow", "-", "Show Control"];
     static Control? MenuIcon(string name)
     {

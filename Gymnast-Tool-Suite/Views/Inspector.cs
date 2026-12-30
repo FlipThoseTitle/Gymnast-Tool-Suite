@@ -37,8 +37,8 @@ public partial class MainView
         "Rank" => "Double-click a node to select connected nodes of increasing rank.",
         "Fixed" => "Locks this point in place. A fixed edge locks both endpoints.",
         "Visible" => "Show this element in the viewport. Press H to hide or show the selection.",
-        "Collisible" => "Marks the element for collision handling in the game.",
-        "Cloth" => "Marks a node for the game's cloth physics.",
+        "Collisible" => "Include this element in collision handling.",
+        "Cloth" => "Simulate between animation tracks. Keys and interpolated spans control this point unless ragdoll is active.",
         "Attenuation" => "The game reads this value. Its exact effect is unconfirmed.",
         "Length" => "Rest length in centimeters.",
         "Tension" or "MinLength" or "MaxLength" => "Muscle parameter saved in XML. Its effect in the game is unconfirmed.",
@@ -173,7 +173,7 @@ public partial class MainView
             SelectionState? beforeSelection = null;
             void Commit(string before)
             {
-                if (axis && source.Layer) source.Key(scene.Frame);
+                if (axis && current?.Type != "Cube") CommitPose(source);
                 if (scene.Save() != before) PushUndo(before, beforeSelection!);
                 Dispatcher.UIThread.Post(Refresh);
             }
@@ -208,8 +208,10 @@ public partial class MainView
                             throw new InvalidDataException("Enter a valid number or arithmetic expression.");
                         editor.Text = input = result.ToString("R", CultureInfo.InvariantCulture);
                     }
+                    var start = axis && barriers.ContainsKey(owner) ? owner.Items.Where(n => n.Point).ToDictionary(n => n,n => n.Position) : null;
                     set(input);
                     owner.Apply();
+                    if (axis) ClampEdit(owner,start,current);
                     text = editor.Text ?? "";
                     Commit(old);
                 }
@@ -218,7 +220,7 @@ public partial class MainView
             if (!numeric || current == null) return;
             bool whole = key is "NodesCount" or "Rank" or "SubNodesCount";
             double step = whole ? .2 : mass || key.StartsWith("Margin") || key.StartsWith("LCC") ? .01 : .1;
-            bool positive = mass || key is "NodesCount" or "SubNodesCount" or "Radius1" or "Radius2" or "Length" or "MinLength" or "MaxLength";
+            bool positive = mass || key.StartsWith("Size") || key is "NodesCount" or "SubNodesCount" or "Radius1" or "Radius2" or "Length" or "MinLength" or "MaxLength";
             string? beforeDrag = null;
             Dictionary<Element, V>? initial = null;
             DragNumber(label,
@@ -234,6 +236,7 @@ public partial class MainView
                                 if (item.Position != at) item.Position = at;
                         set(value.ToString("G10", CultureInfo.InvariantCulture));
                         owner.Apply();
+                        if (axis) ClampEdit(owner,initial,current);
                         if (axis)
                             foreach (var (name, field) in coordinates) field.Text = current[name];
                         else editor.Text = mass ? masses.Display : current[key];
@@ -315,6 +318,35 @@ public partial class MainView
         }
 
         var x = current;
+        if (x.Type == "Cube")
+        {
+            foreach (var group in new[] { "Position (cm)", "Dimensions (cm)" })
+            {
+                Fields.Children.Add(Caption(group));
+                foreach (char axis in "XYZ")
+                {
+                    bool size = group.StartsWith("Dimensions");
+                    string key = (size ? "Size" : "") + axis;
+                    Field(key, x[key], value =>
+                    {
+                        if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) ||
+                            !float.IsFinite(v) || size && v <= 0) throw new InvalidDataException("Dimensions must be positive.");
+                        x.Set(key,v);
+                        if (size) ClampEdit(owner,edited:x);
+                    }, axis.ToString());
+                }
+            }
+            var convert = Btn("Convert to XML mesh", () =>
+            {
+                Record();
+                selected = Blocks.Convert(owner,source,x).ToHashSet();
+                show.Add("Triangle"); Refresh();
+            });
+            convert.Classes.Add("importAction");
+            convert.Margin = new(6);
+            Fields.Children.Add(convert);
+            return;
+        }
         Field("Name", x.Name, s => owner.Rename(x, s));
         if (x.Type is "Node" or "MacroNode")
         {

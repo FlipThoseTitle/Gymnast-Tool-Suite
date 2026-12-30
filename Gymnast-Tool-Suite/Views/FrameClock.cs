@@ -16,6 +16,7 @@ public partial class MainView
     double nextFrame, scheduled = double.PositiveInfinity;
     double started, nextSample = double.PositiveInfinity;
     int firstFrame;
+    float previewBlend;
     int? scrubTarget;
 
     internal void Scrub(int frame)
@@ -43,6 +44,7 @@ public partial class MainView
         DetachedFromVisualTree += (_, _) =>
         {
             attached = false;
+            baking?.Cancel(); baking = null;
             Stop();
             timer.Stop();
             alarm?.Dispose();
@@ -66,11 +68,11 @@ public partial class MainView
         Playing = true;
         firstFrame = scene.Frame;
         started = clock.Elapsed.TotalMilliseconds;
-        nextSample = started + 1000d / Math.Min(MaxPreviewFps, scene.Fps);
+        nextSample = started + 1000d / Math.Min(MaxPreviewFps, scene.Fps * (scene.Smooth ? 3 : 1));
         Schedule();
     }
 
-    double Deadline => pendingFrames.Count != 0 || turning ? nextFrame : Math.Max(nextFrame, nextSample);
+    double Deadline => pendingFrames.Count != 0 || turning || Mode == PhysicsMode.Live ? nextFrame : Math.Max(nextFrame, nextSample);
 
     void Schedule()
     {
@@ -108,6 +110,7 @@ public partial class MainView
         {
             FinishScrub();
             if (Playing && now >= nextSample) SamplePlayback(now);
+            if (Mode == PhysicsMode.Live) Simulate(now);
             turning = false;
             for (int i = 0; i < windows; i++)
             {
@@ -130,7 +133,7 @@ public partial class MainView
         // Sample the authored timeline at real time, including files above
         // 60 fps. Changing the preview rate must never retime the source.
         double elapsed = now - started;
-        int rate = Math.Min(MaxPreviewFps, scene.Fps);
+        int rate = Math.Min(MaxPreviewFps, scene.Fps * (scene.Smooth ? 3 : 1));
         long tick = (long)(elapsed * scene.Fps / 1000);
         nextSample = started + (Math.Floor(elapsed * rate / 1000) + 1) * 1000 / rate;
         if (!looping && firstFrame + tick >= scene.End)
@@ -142,5 +145,32 @@ public partial class MainView
         }
         int next = (int)((firstFrame + tick) % (scene.End + 1L));
         if (next != scene.Frame) Seek(next);
+        previewBlend = 0;
+        if (!scene.Smooth || next >= scene.End) return;
+        float blend = (float)(Math.Floor(elapsed * scene.Fps * 3 / 1000) - tick * 3) / 3;
+        if (blend <= 0) return;
+        previewBlend = blend;
+        // These buffers are display-only. Scrubbing, keys and export use integer frames.
+        foreach (var m in scene.Models)
+        {
+            var current = m.Positions(next);
+            var following = m.Positions(next+1);
+            foreach (var layer in m.Parts)
+            {
+                if (layer.Keys.Count == 0 || layer.HoldPreview(next)) continue;
+                foreach (var n in layer.Nodes)
+                    current[n.Name] = V.Lerp(current[n.Name],following[n.Name],blend);
+            }
+            m.FollowChildren(current);
+            if (Mode == PhysicsMode.Off && barriers.ContainsKey(m))
+                BlockPose(m,current,sampled.GetValueOrDefault(m) ?? m.Positions());
+            if (scene.Ground)
+            {
+                var contacts = Contacts(m);
+                foreach (var n in m.Items.Where(n => n.Point)) current[n.Name] = Floor.Limit(n,current[n.Name],contacts);
+            }
+            sampled[m] = current;
+        }
+        UpdateFrame();
     }
 }

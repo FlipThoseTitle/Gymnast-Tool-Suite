@@ -17,7 +17,7 @@ public partial class MainView
         expanded.RemoveWhere(pair => removing.Contains(pair.Item1));
         visibleRows.Clear(); interval.Clear(); chain.Clear(); ClearTrails();
         foreach (var camera in cameras) camera.ResetGhosts();
-        m.Apply();
+        m.Apply(); ResetPhysics();
         SetActive(m, m.Parts[Math.Min(index, m.Parts.Count - 1)]);
     }
     void SelectModel(Model m)
@@ -39,7 +39,7 @@ public partial class MainView
         interval.Clear(); chain.Clear(); ClearTrails();
         foreach (var camera in cameras) camera.ResetGhosts();
         var next = m == model ? scene.Models[Math.Min(index, scene.Models.Count - 1)] : model;
-        SetActive(next, next.Parts[0]);
+        ResetPhysics(); SetActive(next, next.Parts[0]);
     }
     internal void SelectGroup(Model m, IEnumerable<Element> items, bool extend = false, bool sections = false)
     {

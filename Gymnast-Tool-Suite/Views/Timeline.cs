@@ -243,6 +243,15 @@ internal sealed class Timeline(MainView ui) : Surface
                     var source = layers[row].Source;
                     bool active = source == ui.part;
                     Block(Brushes.White, start, y, finish - start, RowHeight);
+                    int from = Math.Max(0, source.LeftIndex(first));
+                    for (int k = from; k+1 < source.Keys.Count && source.Keys.Keys[k] <= last; k++)
+                    {
+                        var curve = source.Keys.Values[k].Curve;
+                        if (curve == Interpolation.Step) continue;
+                        double x = Boundary(source.Keys.Keys[k] + 1);
+                        Block(curve == Interpolation.Linear ? Brushes.Wheat : Brushes.LightBlue, x, y,
+                            Boundary(source.Keys.Keys[k+1]) - x, RowHeight);
+                    }
                     int run = -1;
                     for (int i = first; i <= last + 1; i++)
                     {
@@ -256,6 +265,8 @@ internal sealed class Timeline(MainView ui) : Surface
                             run = -1;
                         }
                     }
+                    for (int i = first; i <= last; i++)
+                        if (source.Ragdoll.Contains(i)) Block(Brushes.DarkOrange, Boundary(i), y+RowHeight-5, Cell, 4);
                     Block(GridInk, start, y, finish - start, 1);
                     Block(GridInk, start, y + RowHeight, finish - start, 1);
                 }
@@ -297,7 +308,7 @@ internal sealed class Timeline(MainView ui) : Surface
     internal bool EditingKeys { get; set; }
     (int Offset, Pose Pose)[] clipboard = [];
 
-    static Pose ClonePose(Pose pose) => new() { Flag = pose.Flag, Points = new(pose.Points) };
+    static Pose ClonePose(Pose pose) => new() { Curve = pose.Curve, Flag = pose.Flag, Points = new(pose.Points) };
 
     internal bool EditKeys(string command)
     {
@@ -336,6 +347,7 @@ internal sealed class Timeline(MainView ui) : Surface
         {
             var shifted = new SortedList<int, Pose>(keys.Count + copies.Length);
             foreach (var (frame, pose) in keys) shifted.Add(frame < start ? frame : frame + span, pose);
+            ui.part.Ragdoll = ui.part.Ragdoll.Select(f => f < start ? f : f + span).ToHashSet();
             ui.part.Keys = keys = shifted;
         }
         ui.interval.Clear();
@@ -379,6 +391,30 @@ internal sealed class Timeline(MainView ui) : Surface
         }
         else
         {
+            var source = ui.part;
+            int end = ui.interval.Max();
+            var spans = ui.interval.Where(f => f != end || !ui.interval.Contains(f-1) || !source.Keys.ContainsKey(f))
+                .Select(source.LeftIndex).Where(i => i >= 0 && i+1 < source.Keys.Count).Distinct().ToArray();
+            if (spans.Length > 0)
+            {
+                var options = new MenuItem { Header = "Interpolation" };
+                foreach (var curve in Enum.GetValues<Interpolation>())
+                {
+                    var choice = new MenuItem { Header = (spans.All(i => source.Keys.Values[i].Curve == curve) ? "✓  " : "    ") +
+                        (curve == Interpolation.Bezier ? "Bézier" : curve.ToString()) };
+                    choice.Click += (_, _) =>
+                    {
+                        ui.Record();
+                        foreach (int i in spans) source.Keys.Values[i].Curve = curve;
+                        ui.Seek(ui.scene.Frame); ui.Refresh();
+                    };
+                    options.Items.Add(choice);
+                }
+                menu.Items.Add(options);
+            }
+            Add("Set ragdoll interval", () => ui.SetRagdoll(true));
+            Add("Clear ragdoll interval", () => ui.SetRagdoll(false));
+            menu.Items.Add(new Separator());
             if (!ui.interval.All(ui.part.Keys.ContainsKey)) Add("Fill missing keys", () => ui.Run("Key"));
             if (ui.interval.Any(ui.part.Keys.ContainsKey))
             {
@@ -503,7 +539,7 @@ internal sealed class Timeline(MainView ui) : Surface
             int i = Row(p);
             string? hint = p.Y < Top + RulerHeight ? "Drag the ruler to scrub without changing the selection"
                 : i >= 0 && i < layers.Length ? layers[i].Model.Name + " / " + layers[i].Source.Name
-                    + "   ·   Drag or Shift-click for a range, Ctrl-click to toggle, middle-drag to move keys" : null;
+                    + "   ·   Drag or Shift-click for a range, Ctrl-click to toggle, middle-drag to move keys, right-click for interpolation and ragdoll" : null;
             if (hint != hover) ToolTip.SetTip(this, hover = hint);
             return;
         }

@@ -4,7 +4,7 @@ namespace Gymnast_Tool_Suite.Core;
 // another object before the text box commits its edit.
 internal sealed class NodeMass(IEnumerable<Element> selection)
 {
-    readonly Element[] nodes = selection.Where(e => e.Point).Distinct().ToArray();
+    readonly Element[] nodes = selection.Where(e => e.Point && e.Type != "Cube").Distinct().ToArray();
     public int Count => nodes.Length;
     public double Total => nodes.Sum(e => double.TryParse(e["Mass"], NumberStyles.Float,
         CultureInfo.InvariantCulture, out var value) && double.IsFinite(value) ? value : 0);

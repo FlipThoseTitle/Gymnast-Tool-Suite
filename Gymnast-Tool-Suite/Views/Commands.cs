@@ -90,6 +90,7 @@ public partial class MainView
                         {
                             Record();
                             scene.Fps = settings.Fps;
+                            ResetPhysics();
                             UpdateTitle();
                         }
                         break;
@@ -137,7 +138,7 @@ public partial class MainView
             if (!await ResolveImportNames(Owner, m, p)) return;
             var test = new Model { Parts = empty ? [] : [.. m.Parts] }; test.Merge(p); test.Positions();
             Record(); if (empty) m.Parts.Clear(); m.Merge(p); if (!scene.Models.Contains(m)) scene.Models.Add(m);
-            visibleRows.Clear(); ClearTrails(); m.Apply(); foreach (var camera in cameras) camera.ResetGhosts(); SetActive(m, p); Fit();
+            visibleRows.Clear(); ClearTrails(); m.Apply(); contactCache.Clear(); ClampEdit(m); ResetPhysics(); foreach (var camera in cameras) camera.ResetGhosts(); SetActive(m, p); Fit();
         }
         else if (n == "Animation…")
         {

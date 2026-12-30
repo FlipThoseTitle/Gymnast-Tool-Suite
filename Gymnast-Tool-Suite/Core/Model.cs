@@ -19,7 +19,7 @@ public class Element
     [JsonIgnore] public string Type => this["Type"];
     [JsonIgnore] public bool SegmentControl => Type == "MacroNode" && Name.StartsWith("MacroSegment-Node", StringComparison.Ordinal);
     [JsonIgnore] public bool Point => Type is "Node" or "MacroNode" or "CenterOfMass" || A.ContainsKey("X");
-    [JsonIgnore] public string Section => Point ? "Nodes" : Type is "Edge" or "Muscle" ? "Edges" : "Figures";
+    [JsonIgnore] public string Section => Type == "Cube" ? "Blocks" : Point ? "Nodes" : Type is "Edge" or "Muscle" ? "Edges" : "Figures";
     public float F(string key, float fallback = 0) => float.TryParse(this[key], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && float.IsFinite(v) ? v : fallback;
     public void Set(string k, float v) => this[k] = v.ToString("R", CultureInfo.InvariantCulture);
     [JsonIgnore] public V Position { get => new(F("X"), F("Y"), F("Z")); set { Set("X", value.X); Set("Y", value.Y); Set("Z", value.Z); } }
@@ -91,8 +91,10 @@ public class Element
         return e;
     }
 }
+public enum Interpolation { Step, Linear, Bezier }
 public class Pose
 {
+    public Interpolation Curve { get; set; }
     public byte Flag { get; set; }
     public Dictionary<string, V> Points { get; set; } = [];
 }
@@ -106,30 +108,73 @@ public class Part
     public bool Layer { get; set; }
     public SortedList<int, Pose> Keys { get; set; } = [];
     [JsonIgnore] public bool IsPlaceholder => Name == "Untitled.xml" && Items.Count == 0 && !Layer && Keys.Count == 0 && Extra.Count == 0 && Anchor == null;
-    [JsonIgnore] public IEnumerable<Element> Nodes => Items.Where(e => e.Point);
+    [JsonIgnore] public IEnumerable<Element> Nodes => Items.Where(e => e.Point && e.Type != "Cube");
+    public HashSet<int> Ragdoll { get; set; } = [];
     public void Key(int frame)
     {
-        Keys[frame] = new() { Flag = Keys.GetValueOrDefault(frame)?.Flag ?? 0, Points = Nodes.ToDictionary(e => e.Name, e => e.Position) };
+        int left = LeftIndex(frame);
+        Keys[frame] = new()
+        {
+            Curve = left < 0 ? Interpolation.Step : Keys.Values[left].Curve,
+            Flag = Keys.GetValueOrDefault(frame)?.Flag ?? 0,
+            Points = Nodes.ToDictionary(e => e.Name, e => e.Position)
+        };
         Layer = true;
     }
+    public int LeftIndex(int frame)
+    {
+        int lo = 0, hi = Keys.Count;
+        while (lo < hi)
+        {
+            int mid = lo + (hi - lo) / 2;
+            if (Keys.Keys[mid] <= frame) lo = mid + 1; else hi = mid;
+        }
+        return lo - 1;
+    }
+
+    // Sampling extends endpoint poses for display. Only a real track at this
+    // frame or a deliberately interpolated span may take control from cloth.
+    internal bool Drives(string name, int frame)
+    {
+        if (Keys.TryGetValue(frame, out var pose)) return pose.Points.ContainsKey(name);
+        int i = LeftIndex(frame);
+        return i >= 0 && i + 1 < Keys.Count && Keys.Values[i].Curve != Interpolation.Step &&
+            Keys.Values[i].Points.ContainsKey(name) && Keys.Values[i + 1].Points.ContainsKey(name);
+    }
+
+    public bool HoldPreview(int frame)
+    {
+        int i = LeftIndex(frame);
+        return i >= 0 && i+1 < Keys.Count && Keys.Values[i].Curve == Interpolation.Step &&
+            Keys.Keys[i+1]-Keys.Keys[i] > 1;
+    }
+
     public void Sample(int frame, Dictionary<string, V> output)
     {
         if (Keys.Count == 0) return;
         if (!Keys.TryGetValue(frame, out var left))
         {
-            // Find neighboring keys in logarithmic time even on long, sparse clips.
-            int lo = 0, hi = Keys.Count;
-            while (lo < hi)
-            {
-                int mid = lo + (hi - lo) / 2;
-                if (Keys.Keys[mid] < frame) lo = mid + 1; else hi = mid;
-            }
+            int lo = LeftIndex(frame)+1;
             left = Keys.Values[Math.Max(0, lo - 1)];
-            if (lo > 0 && lo < Keys.Count)
+            if (lo > 0 && lo < Keys.Count && left.Curve != Interpolation.Step)
             {
                 var right = Keys.Values[lo];
                 float amount = (frame - Keys.Keys[lo - 1]) / (float)(Keys.Keys[lo] - Keys.Keys[lo - 1]);
-                foreach (var (name, p) in left.Points) output[name] = V.Lerp(p, right.Points.GetValueOrDefault(name, p), amount);
+                float span = Keys.Keys[lo] - Keys.Keys[lo - 1];
+                foreach (var (name, p) in left.Points)
+                {
+                    V q = right.Points.GetValueOrDefault(name, p);
+                    if (left.Curve == Interpolation.Linear) { output[name] = V.Lerp(p, q, amount); continue; }
+                    // Cubic Bezier with zero endpoint speed at isolated spans
+                    // and shared time-aware tangents between adjacent curves.
+                    V a = p, b = q;
+                    if (lo >= 2 && Keys.Values[lo-2].Curve == Interpolation.Bezier)
+                        a += (q - Keys.Values[lo-2].Points.GetValueOrDefault(name,p)) * (span / (3 * (Keys.Keys[lo] - Keys.Keys[lo-2])));
+                    if (lo+1 < Keys.Count && right.Curve == Interpolation.Bezier)
+                        b -= (Keys.Values[lo+1].Points.GetValueOrDefault(name,q) - p) * (span / (3 * (Keys.Keys[lo+1] - Keys.Keys[lo-1])));
+                    float t = amount, u = 1-t;
+                    output[name] = u*u*u*p + 3*u*u*t*a + 3*u*t*t*b + t*t*t*q;
+                }
                 return;
             }
         }
@@ -193,7 +238,7 @@ public class Model
 
     // Resolve across XML layers after sampling, independent of import order.
     // Missing children leave the stored position intact until their layer loads.
-    void FollowChildren(Dictionary<string, V> positions, HashSet<Element>? moving = null)
+    internal void FollowChildren(Dictionary<string, V> positions, HashSet<Element>? moving = null)
     {
         var nodes = Items.Where(n => n.Point).ToDictionary(n => n.Name);
         HashSet<Element> visiting = [], resolved = [];
@@ -300,6 +345,9 @@ public class SceneData
 {
     public List<Model> Models { get; set; } = [new()];
     public int Frame { get; set; }
+    public float Gravity { get; set; } = 980;
+    public bool Smooth { get; set; } = true;
+    public bool Ground { get; set; } = true;
     public int End { get; set; } = 99;
     public const int DefaultFps = 20;
     public int Fps { get; set; } = DefaultFps;

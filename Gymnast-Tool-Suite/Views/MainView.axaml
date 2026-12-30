@@ -40,8 +40,28 @@
               FontSize="13" FontWeight="Bold" LineHeight="19" Foreground="Black" Padding="2,0"/>
    <GridSplitter Grid.Column="1" Background="#EDEDED"/>
    <Grid Grid.Column="2" RowDefinitions="23,1.1*,4,23,25,*" Background="#E7E7E7">
-    <Border HorizontalAlignment="Left" Background="White" BorderBrush="#999999" BorderThickness="1,1,1,0" Margin="1,2,0,0"><TextBlock Classes="heading" FontWeight="SemiBold" Text="Attributes"/></Border>
-    <ScrollViewer Grid.Row="1" Background="White" BorderBrush="#969696" BorderThickness="1"><StackPanel Name="Fields" Margin="1" Spacing="0"/></ScrollViewer>
+    <StackPanel Orientation="Horizontal" Spacing="2" Margin="1,1,0,0">
+     <Button Name="AttributeTab" Content="Attributes" Padding="10,0"/>
+     <Button Name="PhysicsTab" Content="Physics" Padding="10,0"/>
+    </StackPanel>
+    <ScrollViewer Name="AttributeScroll" Grid.Row="1" Background="White" BorderBrush="#969696" BorderThickness="1"><StackPanel Name="Fields" Margin="1" Spacing="0"/></ScrollViewer>
+    <ScrollViewer Name="PhysicsScroll" Grid.Row="1" Background="White" BorderBrush="#969696" BorderThickness="1" IsVisible="False">
+     <StackPanel Margin="8,6" Spacing="5">
+      <TextBlock Text="Simulation" FontWeight="SemiBold" Foreground="#254775"/>
+      <Button Name="LiveButton" Classes="importAction" Content="Enable real-time physics"/>
+      <Button Name="BakeButton" Classes="importAction" Content="Enable precomputed physics"/>
+      <TextBlock Name="PhysicsStatus" TextWrapping="Wrap" Foreground="#465970"/>
+      <Grid ColumnDefinitions="*,88">
+       <TextBlock Text="Gravity (cm/s²)" VerticalAlignment="Center"/>
+       <TextBox Grid.Column="1" Name="GravityField" BorderThickness="1" Padding="5,1"/>
+      </Grid>
+      <Border Height="1" Background="#CBD3DF" Margin="0,2"/>
+      <TextBlock Text="Animation" FontWeight="SemiBold" Foreground="#254775"/>
+      <CheckBox Name="SmoothOption" Content="Smooth interpolation" MinHeight="22" ToolTip.Tip="Preview two intermediate samples per frame, up to 60 fps. Keys stay unchanged."/>
+      <CheckBox Name="GroundOption" Content="Ground collision" MinHeight="22" ToolTip.Tip="Keep collidable points and blocks above Y = 0. Lift imported poses together."/>
+      <TextBlock Text="Select frames and right-click the timeline to set a ragdoll interval." Foreground="#465970" TextWrapping="Wrap"/>
+     </StackPanel>
+    </ScrollViewer>
     <GridSplitter Grid.Row="2" Background="#EDEDED"/>
     <DockPanel Grid.Row="3"><Border Background="White" BorderBrush="#999999" BorderThickness="1,1,1,0" Margin="1,2,0,0"><TextBlock Classes="heading" FontWeight="SemiBold" Text="Hierarchy"/></Border><Button Name="AddModel" HorizontalAlignment="Right" Content="+ Model" Margin="0,0,6,0"/></DockPanel>
     <Grid Grid.Row="4" ColumnDefinitions="*,24" Margin="1,1">
