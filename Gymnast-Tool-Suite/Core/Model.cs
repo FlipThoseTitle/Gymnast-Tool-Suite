@@ -121,9 +121,14 @@ public class Model
         foreach (var pose in Parts.SelectMany(p => p.Keys.Values)) if (pose.Points.Remove(e.Name, out var v)) pose.Points[name] = v;
         e.Name = name;
     }
-    public Dictionary<string, V> Positions(int frame = -1)
+    public Dictionary<string, V> Positions(int frame = -1) => Positions(frame, new());
+
+    Dictionary<string, V> Positions(int frame, Dictionary<string, V> d)
     {
-        var d = Items.Where(e => e.Point).ToDictionary(e => e.Name, e => e.Position);
+        d.Clear();
+        foreach (var part in Parts)
+            foreach (var node in part.Items)
+                if (node.Point) d.Add(node.Name, node.Position);
         if (frame >= 0) foreach (var p in Parts) p.Sample(frame, d);
         foreach (var p in Parts) if (p.Anchor != null && d.TryGetValue(p.Anchor, out var anchor))
         {
@@ -150,10 +155,22 @@ public class Model
         foreach (var n in macros.Keys.ToArray()) Evaluate(n);
         return d;
     }
-    public Dictionary<string, V> Apply(int frame = -1)
+    public Dictionary<string, V> Apply(int frame = -1) => Apply(frame, new());
+
+    // The preview reuses its own position buffer. Public callers still receive snapshots.
+    internal Dictionary<string, V> Apply(int frame, Dictionary<string, V> buffer)
     {
-        var d = Positions(frame);
-        foreach (var n in Items.Where(e => e.Point)) if (n.Position != d[n.Name]) n.Position = d[n.Name];
+        var d = Positions(frame, buffer);
+        foreach (var part in Parts)
+            foreach (var n in part.Items)
+            {
+                if (!n.Point) continue;
+                var before = n.Position;
+                var after = d[n.Name];
+                if (before.X != after.X) n.Set("X", after.X);
+                if (before.Y != after.Y) n.Set("Y", after.Y);
+                if (before.Z != after.Z) n.Set("Z", after.Z);
+            }
         return d;
     }
     public HashSet<Element> Vertices(IEnumerable<Element> selection)

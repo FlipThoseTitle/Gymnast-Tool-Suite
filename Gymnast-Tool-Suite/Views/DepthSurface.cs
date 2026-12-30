@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using System.Runtime.InteropServices;
@@ -24,9 +25,10 @@ internal sealed class DepthSurface : IDisposable
     float focal, scale, distance;
     V? shadowSlope;
     V origin, right, up, forward;
+    readonly FrameImages frames = new();
     WriteableBitmap? bitmap;
     readonly List<(Model?, Element?)> objects = [];
-    public void Dispose() { bitmap?.Dispose(); bitmap = null; }
+    public void Dispose() { frames.Dispose(); bitmap = null; }
     public void Begin(int w, int h, V center, V horizontal, V vertical, V direction, float zoom, bool ortho, bool silhouette)
     {
         if (Gpu == null)
@@ -106,7 +108,7 @@ internal sealed class DepthSurface : IDisposable
         if (cropWidth == 0 || bitmap == null) return;
         double dx = bounds.Width / width, dy = bounds.Height / height;
         using var interpolation = context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.LowQuality });
-        context.DrawImage(bitmap, new Rect(0, 0, cropWidth, cropHeight),
+        frames.Draw(context, new Rect(0, 0, cropWidth, cropHeight),
             new Rect(bounds.X + left * dx, bounds.Y + top * dy, cropWidth * dx, cropHeight * dy));
     }
     public void Present(DrawingContext context, Rect bounds)
@@ -130,13 +132,7 @@ internal sealed class DepthSurface : IDisposable
         left &= ~1; top &= ~1;
         cropWidth = Math.Min(width, (right + 1) & ~1) - left;
         cropHeight = Math.Min(height, (bottom + 1) & ~1) - top;
-        if (bitmap == null || bitmap.PixelSize.Width < cropWidth || bitmap.PixelSize.Height < cropHeight)
-        {
-            var size = new PixelSize(Math.Max(bitmap?.PixelSize.Width ?? 0, (cropWidth + 63) & ~63),
-                                     Math.Max(bitmap?.PixelSize.Height ?? 0, (cropHeight + 63) & ~63));
-            bitmap?.Dispose();
-            bitmap = new WriteableBitmap(size, new(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
-        }
+        bitmap = frames.Acquire(cropWidth, cropHeight);
         using (var fb = bitmap.Lock())
             for (int y = 0; y < cropHeight; y++)
                 Marshal.Copy(pixels, (top + y) * width + left, fb.Address + y * fb.RowBytes, cropWidth);
@@ -244,6 +240,7 @@ internal sealed class DepthSurface : IDisposable
         if (mask || black) Face(View(a), View(b), View(c), 0, 0, 0);
         else Face(View(a), View(b), View(c), Light(normal, a), Light(normal, b), Light(normal, c));
     }
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     void Face(V a, V b, V c, float l0, float l1, float l2)
     {
         if (Gpu != null)
@@ -323,7 +320,24 @@ internal sealed class DepthSurface : IDisposable
             }
         }
     }
+    const int CapSteps = 2, RingSize = 8;
+    static readonly (float sin, float cos)[] ringAngles = Enumerable.Range(0, RingSize)
+        .Select(i => SinCos(Tau * i / RingSize)).ToArray();
+    static readonly (float sin, float cos)[] capAngles = Enumerable.Range(-CapSteps, CapSteps * 2 + 1)
+        .Select(i => SinCos(i * PI / (2 * CapSteps))).ToArray();
+
+    internal readonly record struct Sample(V Point, V Normal);
+    internal const int CapsuleSize = (2 * CapSteps + 2) * RingSize;
+
     public void Capsule(V a, V b, float r, float s)
+    {
+        Span<Sample> mesh = stackalloc Sample[CapsuleSize];
+        BuildCapsule(a, b, r, s, mesh);
+        Capsule(mesh);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal static void BuildCapsule(V a, V b, float r, float s, Span<Sample> mesh)
     {
         // Tapered surface with two hemispheres, also valid for a zero-length sphere.
         var axis = V.DistanceSquared(a, b) < 1e-10f ? V.UnitY : V.Normalize(b - a);
@@ -331,24 +345,38 @@ internal sealed class DepthSurface : IDisposable
         var v = V.Cross(axis, u);
         float length = V.Distance(a, b);
         float taper = length > .0001f ? Math.Clamp((r - s) / length, -1f, 1f) : 0;
-        const int steps = 2, n = 8;
-        Span<V> ring = stackalloc V[n], previous = stackalloc V[n], current = stackalloc V[n];
-        Span<float> before = stackalloc float[n], after = stackalloc float[n];
-        for (int i = 0; i < n; i++) { float turn = Tau * i / n; ring[i] = u * Cos(turn) + v * Sin(turn); }
+        const int steps = CapSteps, n = RingSize;
+        Span<V> ring = stackalloc V[n];
+        for (int i = 0; i < n; i++) ring[i] = u * ringAngles[i].cos + v * ringAngles[i].sin;
         for (int j = 0; j <= 2 * steps + 1; j++)
         {
             bool bottom = j <= steps;
-            float angle = (j - steps - (bottom ? 0 : 1)) * PI / (2 * steps);
-            float h = Sin(angle), w = Cos(angle);
+            var (h, w) = capAngles[bottom ? j : j - 1];
             for (int i = 0; i < n; i++)
             {
                 V normal = ring[i] * w + axis * h;
                 var point = (bottom ? a : b) + normal * (bottom ? r : s);
-                current[i] = View(point);
                 // Blend the slope of the barrel into both caps without moving vertices.
-                if (!mask && !black && taper != 0 && w > .001f)
+                if (taper != 0 && w > .001f)
                     normal = V.Normalize(normal + axis * (taper * w * w * w));
-                after[i] = mask || black ? 0 : Light(normal, point);
+                mesh[j * n + i] = new(point, normal);
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal void Capsule(ReadOnlySpan<Sample> mesh)
+    {
+        const int steps = CapSteps, n = RingSize;
+        Span<V> previous = stackalloc V[n], current = stackalloc V[n];
+        Span<float> before = stackalloc float[n], after = stackalloc float[n];
+        for (int j = 0; j <= 2 * steps + 1; j++)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                var sample = mesh[j * n + i];
+                current[i] = View(sample.Point);
+                after[i] = mask || black ? 0 : Light(sample.Normal, sample.Point);
             }
             if (j > 0) for (int i = 0; i < n; i++)
             {

@@ -23,13 +23,7 @@ public partial class MainView : UserControl
     internal HashSet<string> show = ["Nodes", "Edges", "Origin Axis", "Center of Mass", "Triangle", "Capsule", "Grid", "Shadow"];
     internal HashSet<int> interval = [];
     readonly Viewport[] cameras;
-    readonly Stack<string> undo = new(), redo = new();
     readonly Timeline timeline;
-    readonly DispatcherTimer timer = new(DispatcherPriority.Render);
-    PlaybackAlarm? alarm;
-    readonly System.Diagnostics.Stopwatch playback = new();
-    internal bool Playing => playback.IsRunning;
-    int firstFrame;
     bool looping = true;
     internal ScrollViewer Scroll => Roll;
     readonly TextBlock range = new() { VerticalAlignment = VerticalAlignment.Center };
@@ -55,10 +49,9 @@ public partial class MainView : UserControl
         cameras = [new(this, 0), new(this, 1), new(this, 2), new(this, 3)];
         Roll.Content = timeline = new(this);
         BuildMenu(); Toolbar(); LayoutViews(1);
-        AddModel.Click += (_, _) => { Record(); model = new() { Name = Model.Unique(scene.Models.Select(x => x.Name).ToHashSet(), "Model ") }; scene.Models.Add(model); Activate(model, model.Parts[0]); };
+        AddModel.Click += (_, _) => { Record(); model = new() { Name = Model.Unique(scene.Models.Select(x => x.Name).ToHashSet(), "Model ") }; scene.Models.Add(model); SetActive(model, model.Parts[0]); };
         play.Click += (_, _) => Play();
-        timer.Tick += (_, _) => Advance();
-        DetachedFromVisualTree += (_, _) => Stop();
+        InitializeFrameClock();
         end.LostFocus += (_, _) => { if (int.TryParse(end.Text, out int n) && n >= 0 && n <= 100000 && n >= scene.Models.SelectMany(m => m.Parts).Select(p => p.Keys.Count == 0 ? 0 : p.Keys.Keys[^1]).DefaultIfEmpty().Max() && n != scene.End) { Record(); scene.End = n; timeline.Resize(); Seek(Math.Min(n, scene.Frame)); } end.Text = scene.End.ToString(); };
         end.KeyDown += (_, e) => { if (e.Key == Key.Enter) cameras[0].Focus(); };
         void ShowHint() => SearchHint.IsVisible = string.IsNullOrEmpty(Search.Text) && !Search.IsFocused;
@@ -67,7 +60,7 @@ public partial class MainView : UserControl
         Search.LostFocus += (_, _) => ShowHint();
         ClearSearch.Click += (_, _) => Search.Text = "";
         Roll.AddHandler(PointerWheelChangedEvent, timeline.Wheel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        Roll.ScrollChanged += (_, _) => timeline.InvalidateVisual();
+        Roll.ScrollChanged += (_, _) => RequestFrame(timeline);
         AddLayer.Click += (_, _) => Layer(part);
         Button Icon(string path, string hint, Action action, IBrush? color = null)
         {
@@ -89,7 +82,7 @@ public partial class MainView : UserControl
         loop.Click += (_, _) =>
         {
             looping = !looping;
-            if (Playing) { firstFrame = scene.Frame; playback.Restart(); }
+            if (Playing) StartPlayback();
             UpdateLoop();
         };
         UpdateLoop();
@@ -123,6 +116,8 @@ public partial class MainView : UserControl
                         cameras[0].Focus();
                 }, Avalonia.Interactivity.RoutingStrategies.Tunnel, true);
                 window.AddHandler(KeyDownEvent, Shortcut, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+                window.AddHandler(KeyUpEvent, ReleaseSpace, Avalonia.Interactivity.RoutingStrategies.Tunnel, true);
+                window.Deactivated += (_, _) => spaceDown = false;
                 window.Closing += async (_, e) => { if (closing || !Dirty()) return; e.Cancel = true; if (await Confirm()) { closing = true; window.Close(); } };
                 UpdateTitle();
             }
@@ -141,6 +136,7 @@ public partial class MainView : UserControl
     internal void Draw()
     {
         sampled.Clear();
+        renderIndexes.Clear();
         bool Active(string n) => filter == n || show.Contains(n) || tool == n || skins[onion] == n || layouts[windows / 2] == n || n == "Onion Skin" && onion != 0;
         foreach (var (n, b) in buttons) b.Classes.Set("active", Active(n));
         foreach (var (n, b) in checks) b.IsChecked = Active(n);
@@ -149,8 +145,8 @@ public partial class MainView : UserControl
     void UpdateFrame()
     {
         Revision++;
-        for (int i = 0; i < windows; i++) cameras[i].InvalidateVisual();
-        timeline.InvalidateVisual();
+        for (int i = 0; i < windows; i++) pendingFrames.Add(cameras[i]);
+        RequestFrame(timeline);
     }
     internal void UpdateRange()
     {
@@ -165,6 +161,13 @@ public partial class MainView : UserControl
     }
     internal void Activate(Model m, Part p, Element? e = null, bool add = false, bool selectSource = false)
     {
+        var before = CaptureSelection();
+        SetActive(m, p, e, add, selectSource);
+        RememberSelection(before);
+    }
+
+    void SetActive(Model m, Part p, Element? e = null, bool add = false, bool selectSource = false)
+    {
         selectedSections.Clear(); selectedSources.Clear();
         if (selectSource) selectedSources.Add(p);
         modelSelected = false;
@@ -176,16 +179,11 @@ public partial class MainView : UserControl
         if (selected.LastOrDefault() is { } remaining) part = m.Parts.First(source => source.Items.Contains(remaining));
         RefreshPanels(false);
     }
-    internal void Record()
-    {
-        Stop(); undo.Push(scene.Save()); redo.Clear();
-        if (undo.Count > 60) { var recent = undo.Take(50).Reverse().ToArray(); undo.Clear(); foreach (var s in recent) undo.Push(s); }
-    }
     void Restore(SceneData data)
     {
         visibleRows.Clear(); ClearTrails(); expanded.Clear(); folded.Clear(); Search.Text = "";
         foreach (var camera in cameras) camera.ResetGhosts();
-        scene = data; interval.Clear(); chain.Clear(); Activate(scene.Models[0], scene.Models[0].Parts[0]);
+        scene = data; interval.Clear(); chain.Clear(); rangeAnchor = null; SetActive(scene.Models[0], scene.Models[0].Parts[0]);
     }
     internal void Fit() { for (int i = 0; i < windows; i++) cameras[i].Fit(); Draw(); }
     internal void Layer(Part p) { if (!p.Layer) { Record(); p.Layer = true; } Refresh(); }
@@ -216,12 +214,21 @@ public partial class MainView : UserControl
         Refresh();
     }
     // Share the evaluated animation pose between all open viewports.
+    // Seeking updates positions without changing the element lookup tables.
+    readonly Dictionary<Model, Dictionary<string, Element>> renderIndexes = [];
+    internal Dictionary<string, Element> RenderIndex(Model m) =>
+        renderIndexes.TryGetValue(m, out var items) ? items : renderIndexes[m] = m.Index();
     readonly Dictionary<Model, Dictionary<string, V>> sampled = [];
     internal Dictionary<string, V> Positions(Model m) => sampled.TryGetValue(m, out var values) ? values : m.Positions();
     internal void Seek(int n)
     {
+        scrubTarget = null;
         scene.Frame = Math.Clamp(n, 0, scene.End);
-        foreach (var m in scene.Models) sampled[m] = m.Apply(scene.Frame);
+        foreach (var m in scene.Models)
+        {
+            if (!sampled.TryGetValue(m, out var buffer)) sampled[m] = buffer = new();
+            m.Apply(scene.Frame, buffer);
+        }
         if (Playing) timeline.Follow();
         if (selected.LastOrDefault() is { Point: true } node)
             foreach (var (key, editor) in coordinates)
@@ -231,44 +238,17 @@ public partial class MainView : UserControl
     internal void Stop()
     {
         if (!Playing) return;
-        timer.Stop(); playback.Stop();
-        alarm?.Dispose(); alarm = null;
+        Playing = false;
+        nextSample = double.PositiveInfinity;
         play.Content = playIcon; Draw();
     }
     void Play()
     {
         if (Playing) { Stop(); Inspect(); return; }
+        FinishScrub();
         if (!looping && scene.Frame == scene.End) { Seek(0); timeline.Follow(); }
-        firstFrame = scene.Frame;
         play.Content = pauseIcon;
-        alarm = PlaybackAlarm.TryCreate(Advance);
-        playback.Restart();
-        Schedule(1000d / scene.Fps);
-    }
-    void Schedule(double milliseconds)
-    {
-        if (alarm?.Schedule(milliseconds) == true) return;
-        timer.Interval = TimeSpan.FromMilliseconds(Math.Max(1, Math.Ceiling(milliseconds)));
-        timer.Start();
-    }
-    void Advance()
-    {
-        timer.Stop();
-        if (!Playing) return;
-        // Aim each tick at the next absolute deadline. Late renders don't
-        // accumulate drift, and elapsed time stays authoritative for looping.
-        long tick = (long)(playback.Elapsed.TotalSeconds * scene.Fps);
-        if (!looping && firstFrame + tick >= scene.End)
-        {
-            Seek(scene.End);
-            Stop();
-            Inspect();
-            return;
-        }
-        int next = (int)((firstFrame + tick) % (scene.End + 1L));
-        if (next != scene.Frame) Seek(next);
-        double remaining = (tick + 1) * 1000d / scene.Fps - playback.Elapsed.TotalMilliseconds;
-        if (Playing) Schedule(remaining);
+        StartPlayback();
     }
     readonly Queue<string> shortcuts = new(10);
     void ShowShortcut(KeyEventArgs e)
@@ -284,6 +264,15 @@ public partial class MainView : UserControl
         ControlHistory.Text = string.Join("\n", shortcuts);
     }
 
+    bool spaceDown;
+    void ReleaseSpace(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Space || !spaceDown) return;
+        spaceDown = false;
+        // Buttons also handle Space on release, even if we consumed the press.
+        e.Handled = true;
+    }
+
     void Shortcut(object? sender, KeyEventArgs e)
     {
         if (pivotChoice != null)
@@ -293,7 +282,13 @@ public partial class MainView : UserControl
             else if (e.Key == Key.Enter) pivotChoice.TrySetResult((true, null));
             return;
         }
-        if (e.Source is TextBox) return;
+        if (e.Key == Key.Space && spaceDown) { e.Handled = true; return; }
+        if (e.Source is Visual source && (source is TextBox || source.FindAncestorOfType<TextBox>() != null)) return;
+        if (e.Key == Key.Space)
+        {
+            if (e.KeyModifiers != KeyModifiers.None) return;
+            spaceDown = true;
+        }
         string? action = e.KeyModifiers.HasFlag(KeyModifiers.Control) ? e.Key switch
         {
             Key.S => e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? "Save as…" : "Save",

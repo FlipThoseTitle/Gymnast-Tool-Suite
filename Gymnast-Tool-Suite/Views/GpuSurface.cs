@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Matrix4 = System.Numerics.Matrix4x4;
 using System.Runtime.InteropServices;
 using Avalonia.Media.Imaging;
@@ -17,6 +18,7 @@ internal sealed partial class GpuSurface : IDisposable
     int width, height, reference, count;
     float scale, focal;
     bool ortho, mask, dirty;
+    readonly FrameImages frames = new();
     WriteableBitmap? bitmap;
     public string Renderer { get; private set; } = "";
     [StructLayout(LayoutKind.Sequential)]
@@ -79,6 +81,11 @@ internal sealed partial class GpuSurface : IDisposable
     delegate void Attach(uint target, uint slot, uint kind, uint id);
     delegate uint Check(uint target);
     delegate void Blit(int x, int y, int w, int h, int x2, int y2, int w2, int h2, uint bits, uint filter);
+    const uint PixelPack = 0x88EB;
+    uint transfer;
+    int capacity;
+    delegate void Download(uint target, nint offset, nint bytes, nint dest);
+    Download download = null!;
     delegate void Upload(uint target, nint bytes, nint data, uint usage);
     delegate void Delete(int n, ref uint id);
     Generate genFbo = null!, genRbo = null!, genBuffer = null!;
@@ -117,6 +124,8 @@ internal sealed partial class GpuSurface : IDisposable
             check = Load<Check>("glCheckFramebufferStatus"); blit = Load<Blit>("glBlitFramebuffer");
             genBuffer = Load<Generate>("glGenBuffers"); bindBuffer = Load<Bind>("glBindBuffer");
             upload = Load<Upload>("glBufferData"); deleteBuffer = Load<Delete>("glDeleteBuffers");
+            download = Load<Download>("glGetBufferSubData");
+            genBuffer(1, out transfer);
             genFbo(1, out draw); genFbo(1, out resolve);
             genRbo(1, out color); genRbo(1, out depth); genRbo(1, out output);
             glEnableClientState(0x8074);
@@ -133,7 +142,7 @@ internal sealed partial class GpuSurface : IDisposable
     public void Leave() => wglMakeCurrent(oldDc, oldContext);
     public void Dispose()
     {
-        bitmap?.Dispose(); bitmap = null;
+        frames.Dispose(); bitmap = null;
         if (context != 0) wglDeleteContext(context);
         if (dc != 0) ReleaseDC(window, dc);
         if (window != 0) DestroyWindow(window);
@@ -149,7 +158,7 @@ internal sealed partial class GpuSurface : IDisposable
         if (width != w || height != h)
         {
             width = w; height = h;
-            bitmap?.Dispose(); bitmap = null;
+            frames.Dispose(); bitmap = null;
             bindFbo(Framebuffer, resolve); Allocate(output, Color, 0x8058, 0);
             if (check(Framebuffer) != 0x8CD5) throw new NotSupportedException("Resolve framebuffer");
             bindFbo(Framebuffer, draw); Allocate(color, Color, 0x8058, 4); Allocate(depth, DepthStencil, 0x88F0, 4);
@@ -265,9 +274,15 @@ internal sealed partial class GpuSurface : IDisposable
     }
     public void Solid(bool overlay)
     {
-        Flush(); UseWorldSpace(false); mask = false; glDisable(Stencil); glDisable(Blend); glEnable(DepthTest); glEnableClientState(0x8076);
+        // Start rasterizing the shadow or solid batch while the CPU builds
+        // the next pass. Otherwise the driver may wait until readback to submit.
+        bool submitted = count != 0;
+        Flush();
+        if (submitted) glFlush();
+        UseWorldSpace(false); mask = false; glDisable(Stencil); glDisable(Blend); glEnable(DepthTest); glEnableClientState(0x8076);
         if (overlay) glClear(DepthBit);
     }
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public void Flush(int frame = -1)
     {
         if (count == 0) return;
@@ -298,6 +313,7 @@ internal sealed partial class GpuSurface : IDisposable
         }
         finally { pinned.Free(); count = 0; }
     }
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public void Face(V a, V b, V c, uint x, uint y, uint z)
     {
         if (count + 3 > vertices.Length) Array.Resize(ref vertices, vertices.Length * 2);
@@ -327,9 +343,13 @@ internal sealed partial class GpuSurface : IDisposable
     }
     internal void Resolve()
     {
+        BeginResolve();
+        Readback();
+    }
+    internal void BeginResolve()
+    {
         Flush();
-        // Read back only tiles containing actual geometry. Keep the backing
-        // bitmap at its high-water size to avoid allocating on every pose.
+        // Read back only tiles containing actual geometry.
         const int tile = 64;
         x0 = Math.Clamp((int)MathF.Floor((coverage.Left - 2) / tile) * tile, 0, width);
         y0 = Math.Clamp((int)MathF.Floor((coverage.Top - 2) / tile) * tile, 0, height);
@@ -337,20 +357,35 @@ internal sealed partial class GpuSurface : IDisposable
         int y1 = Math.Clamp((int)MathF.Ceiling((coverage.Bottom + 2) / tile) * tile, 0, height);
         cropWidth = x1 - x0; cropHeight = y1 - y0;
         if (cropWidth <= 0 || cropHeight <= 0) return;
-        if (bitmap == null || bitmap.PixelSize.Width < cropWidth || bitmap.PixelSize.Height < cropHeight)
-        {
-            var size = new PixelSize(Math.Max(bitmap?.PixelSize.Width ?? 0, cropWidth), Math.Max(bitmap?.PixelSize.Height ?? 0, cropHeight));
-            bitmap?.Dispose();
-            bitmap = new(size, new(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
-        }
         bindFbo(0x8CA9, resolve);
         blit(x0, y0, x1, y1, x0, y0, x1, y1, ColorBit, 0x2600);
         bindFbo(Framebuffer, resolve);
-        using (var fb = bitmap.Lock())
+        // Queue the copy before the floor and marker work, still presenting this frame.
+        bitmap = frames.Acquire(cropWidth, cropHeight);
+        bindBuffer(PixelPack, transfer);
+        int bytes = checked(bitmap.PixelSize.Width * cropHeight * 4);
+        if (capacity < bytes)
         {
-            glPixelStorei(0x0D02, fb.RowBytes / 4);
-            glReadPixels(x0, y0, cropWidth, cropHeight, 0x80E1, 0x1401, fb.Address);
+            upload(PixelPack, bytes, 0, 0x88E1); // GL_STREAM_READ
+            capacity = bytes;
         }
+        glPixelStorei(0x0D02, bitmap.PixelSize.Width);
+        glReadPixels(x0, y0, cropWidth, cropHeight, 0x80E1, 0x1401, 0);
+        bindBuffer(PixelPack, 0);
+        glFlush();
+    }
+    void Readback()
+    {
+        if (cropWidth <= 0 || cropHeight <= 0) return;
+        bindBuffer(PixelPack, transfer);
+        using (var fb = bitmap!.Lock())
+        {
+            int stride = bitmap.PixelSize.Width * 4;
+            if (fb.RowBytes == stride) download(PixelPack, 0, stride * cropHeight, fb.Address);
+            else for (int row = 0; row < cropHeight; row++)
+                download(PixelPack, row * stride, cropWidth * 4, fb.Address + row * fb.RowBytes);
+        }
+        bindBuffer(PixelPack, 0);
         uint error = glGetError(); if (error != 0) throw new InvalidOperationException($"GL error {error:X}");
     }
     internal int Pixel(int x, int y)
@@ -364,12 +399,12 @@ internal sealed partial class GpuSurface : IDisposable
     {
         if (cropWidth <= 0 || cropHeight <= 0) return;
         double dx = bounds.Width / width, dy = bounds.Height / height;
-        c.DrawImage(bitmap!, new Rect(0, 0, cropWidth, cropHeight),
+        frames.Draw(c, new Rect(0, 0, cropWidth, cropHeight),
             new Rect(bounds.X + x0 * dx, bounds.Y + y0 * dy, cropWidth * dx, cropHeight * dy));
     }
     public void Present(DrawingContext c, Rect bounds)
     {
-        Resolve();
+        Readback();
         Redisplay(c, bounds);
     }
 }

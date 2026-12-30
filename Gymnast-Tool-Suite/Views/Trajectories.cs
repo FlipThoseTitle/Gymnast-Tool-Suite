@@ -82,11 +82,9 @@ internal partial class Viewport
             int x = (int)Math.Floor(extent.Left * dpi), y = (int)Math.Floor(extent.Top * dpi);
             var size = new PixelSize((int)Math.Ceiling(extent.Right * dpi) - x, (int)Math.Ceiling(extent.Bottom * dpi) - y);
             trailBounds = new Rect(x / dpi, y / dpi, size.Width / dpi, size.Height / dpi);
-            if (trailImage?.PixelSize != size)
-            {
-                trailImage?.Dispose();
-                trailImage = new(size, new(96 * dpi, 96 * dpi));
-            }
+            // A pan can change the image origin without changing its size.
+            trailImage?.Dispose();
+            trailImage = new(size, new(96 * dpi, 96 * dpi));
             using var target = trailImage.CreateDrawingContext(true);
             using var origin = target.PushTransform(Matrix.CreateTranslation(-trailBounds.X, -trailBounds.Y));
             target.DrawGeometry(null, trailPen, paths);

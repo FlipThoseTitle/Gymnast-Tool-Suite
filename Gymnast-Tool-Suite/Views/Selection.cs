@@ -18,12 +18,14 @@ public partial class MainView
         visibleRows.Clear(); interval.Clear(); chain.Clear(); ClearTrails();
         foreach (var camera in cameras) camera.ResetGhosts();
         m.Apply();
-        Activate(m, m.Parts[Math.Min(index, m.Parts.Count - 1)]);
+        SetActive(m, m.Parts[Math.Min(index, m.Parts.Count - 1)]);
     }
     void SelectModel(Model m)
     {
+        var before = CaptureSelection();
         Stop(); selectedSections.Clear(); selected.Clear(); joint = null; chain.Clear();
         model = m; part = m.Parts[0]; selectedSources.Clear(); modelSelected = true;
+        RememberSelection(before);
         RefreshPanels(false);
     }
     void DeleteModel(Model m)
@@ -37,25 +39,27 @@ public partial class MainView
         interval.Clear(); chain.Clear(); ClearTrails();
         foreach (var camera in cameras) camera.ResetGhosts();
         var next = m == model ? scene.Models[Math.Min(index, scene.Models.Count - 1)] : model;
-        Activate(next, next.Parts[0]);
+        SetActive(next, next.Parts[0]);
     }
     internal void SelectGroup(Model m, IEnumerable<Element> items, bool extend = false, bool sections = false)
     {
+        var before = sections ? null : CaptureSelection();
         if (!sections) selectedSections.Clear();
         if (!extend || model != m) selected.Clear();
         selectedSources.Clear(); modelSelected = false; chain.Clear(); joint = null; model = m;
         selected.UnionWith(items);
         if (selected.LastOrDefault() is { } last) part = m.Parts.First(p => p.Items.Contains(last));
         else if (!m.Parts.Contains(part)) part = m.Parts[0];
+        if (before != null) RememberSelection(before);
         RefreshPanels(false);
     }
-    internal void SelectChildren(Model m, Element? com)
+    internal void SelectChildren(Model m, Element? com, bool includeCenter = true)
     {
         var map = m.Index();
         var children = com == null ? map.Values.Where(n => n.Type == "Node") :
             com.A.Where(a => a.Key.StartsWith("ChildNode", StringComparison.Ordinal))
                  .Select(a => map.GetValueOrDefault(a.Value)).OfType<Element>().Where(n => n.Point && n != com);
-        SelectGroup(m, children);
+        SelectGroup(m, includeCenter && com != null ? children.Append(com) : children);
     }
     internal ContextMenu Actions(Model m, Part source, Element? item = null, bool root = false, bool sceneMenu = false)
     {
@@ -92,7 +96,7 @@ public partial class MainView
         {
             if (item != null || selected.Count > 0)
             {
-                if (item?.Type == "CenterOfMass") Add("Select child nodes", () => SelectChildren(m, item));
+                if (item?.Type == "CenterOfMass") Add("Select child nodes", () => SelectChildren(m, item, includeCenter: false));
                 foreach (string name in new[] { "Cut", "Copy", "Duplicate", "Delete" })
                     Add(name, () => { FocusTarget(); Run(name); });
                 menu.Items.Add(new Separator());

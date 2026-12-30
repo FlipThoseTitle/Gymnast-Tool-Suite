@@ -24,7 +24,6 @@ internal partial class Viewport
     Rect Box => new(Math.Min(down.X, mouse.X), Math.Min(down.Y, mouse.Y), Abs(down.X - mouse.X), Abs(down.Y - mouse.Y));
     V Placement(Point p) => World(p, ui.chain.LastOrDefault()?.Position ?? (Abs(Forward.Y) > .9999f ? V.Zero : center));
     static V Corner(int i) => new((i & 1) * 30 - 15, (i & 2) * 15 - 15, (i & 4) * 7.5f - 15);
-    readonly DispatcherTimer turn = new() { Interval = TimeSpan.FromMilliseconds(15) };
     readonly System.Diagnostics.Stopwatch turning = new();
     float fromYaw, fromPitch, toYaw, toPitch;
     const float quarter = MathF.PI / 2;
@@ -35,18 +34,20 @@ internal partial class Viewport
             direction > 0 ? MathF.Floor(a / quarter + .001f) + 1 : MathF.Ceiling(a / quarter - .001f) - 1) * quarter;
         bool horizontal = Abs(delta.X) > Abs(delta.Y);
         fromYaw = yaw; fromPitch = pitch;
-        toYaw = Step(turn.IsEnabled ? toYaw : yaw, horizontal ? Sign(delta.X) : 0);
-        toPitch = horizontal ? MathF.Round((turn.IsEnabled ? toPitch : pitch) / MathF.PI) * MathF.PI :
-            Step(turn.IsEnabled ? toPitch : pitch, -Sign(delta.Y));
-        turning.Restart(); turn.Start();
+        toYaw = Step(turning.IsRunning ? toYaw : yaw, horizontal ? Sign(delta.X) : 0);
+        toPitch = horizontal ? MathF.Round((turning.IsRunning ? toPitch : pitch) / MathF.PI) * MathF.PI :
+            Step(turning.IsRunning ? toPitch : pitch, -Sign(delta.Y));
+        turning.Restart(); ui.RequestFrame(this);
     }
-    void AnimateTurn(object? sender, EventArgs e)
+    internal bool Turning => turning.IsRunning;
+    internal bool AnimateTurn()
     {
+        if (!turning.IsRunning) return false;
         float t = Min(1, (float)turning.Elapsed.TotalSeconds / .20f);
         float amount = t * t * (3 - 2 * t);
         yaw = fromYaw + (toYaw - fromYaw) * amount; pitch = fromPitch + (toPitch - fromPitch) * amount;
-        if (t == 1) { yaw = MathF.IEEERemainder(toYaw, MathF.Tau); pitch = MathF.IEEERemainder(toPitch, MathF.Tau); turn.Stop(); }
-        InvalidateVisual();
+        if (t == 1) { yaw = MathF.IEEERemainder(toYaw, MathF.Tau); pitch = MathF.IEEERemainder(toPitch, MathF.Tau); turning.Stop(); }
+        return turning.IsRunning;
     }
     (V direction, bool free) Handle(Point p)
     {
@@ -121,6 +122,7 @@ internal partial class Viewport
             if (hits.Length == 0) continue;
             ui.SelectGroup(model, hits, extendBox); return;
         }
+        if (!extendBox) ui.Activate(ui.model, ui.part);
     }
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
@@ -149,6 +151,7 @@ internal partial class Viewport
     void SelectNested(Model m, Element x)
     {
         if (x.Type == "CenterOfMass") { ui.SelectChildren(m, x); return; }
+        var before = ui.CaptureSelection();
         ui.selectedSections.Clear(); ui.selected.Clear(); ui.selected.Add(x); ui.joint = x; var map = m.Index();
         bool more;
         do
@@ -161,6 +164,7 @@ internal partial class Viewport
                 if (ui.selected.Contains(a) && b.F("Rank") > a.F("Rank")) more |= ui.selected.Add(b);
             }
         } while (more);
+        ui.RememberSelection(before);
         ui.Refresh();
     }
 
@@ -169,7 +173,7 @@ internal partial class Viewport
         pendingSelection = null;
         Focus(); down = last = mouse = e.GetPosition(this);
         var buttons = e.GetCurrentPoint(this).Properties;
-        if (buttons.IsRightButtonPressed) { turn.Stop(); right = true; navigated = false; e.Pointer.Capture(this); e.Handled = true; return; }
+        if (buttons.IsRightButtonPressed) { turning.Stop(); right = true; navigated = false; e.Pointer.Capture(this); e.Handled = true; return; }
         bool shortcut = buttons.IsMiddleButtonPressed && e.KeyModifiers is (KeyModifiers.None or KeyModifiers.Control)
             && ui.tool is ("Select" or "Move" or "Rotate" or "Scale")
             && ui.selected.Any(x => x.F("Visible", 1) != 0);
@@ -180,7 +184,7 @@ internal partial class Viewport
         {
             if (Max(Abs(delta.X), Abs(delta.Y)) < 10) ortho = !ortho;
             else Turn(delta);
-            InvalidateVisual(); return;
+            ui.RequestFrame(this); return;
         }
         trackball = false; recorded = false; drag = false; axis = default; moving.Clear();
         bool doubleClick = buttons.IsLeftButtonPressed && e.ClickCount == 2;
@@ -213,7 +217,6 @@ internal partial class Viewport
         }
         else if (!transform)
         {
-            if (!shift) ui.Activate(ui.model, ui.part);
             boxing = true; extendBox = shift; e.Pointer.Capture(this); return;
         }
         moving = ui.model.Vertices(ui.selected);
@@ -229,7 +232,7 @@ internal partial class Viewport
     {
         mouse = e.GetPosition(this); var diff = mouse - last; last = mouse;
         if (((Vector)(mouse - down)).Length >= 3) pendingSelection = null;
-        if (boxing) { InvalidateVisual(); return; }
+        if (boxing) { ui.RequestFrame(this); return; }
         if (right)
         {
             // A short right click opens the menu. Only a drag controls the camera.
@@ -239,7 +242,7 @@ internal partial class Viewport
             Navigate(diff, e.KeyModifiers);
             return;
         }
-        if (Creating) { InvalidateVisual(); return; }
+        if (Creating) { ui.RequestFrame(this); return; }
         if (!drag)
         {
             var h = Handle(mouse);
@@ -248,7 +251,7 @@ internal partial class Viewport
             {
                 (hover, hoverCenter) = h;
                 hoverBall = ball;
-                InvalidateVisual();
+                ui.RequestFrame(this);
             }
             return;
         }
@@ -302,7 +305,8 @@ internal partial class Viewport
         {
             boxing = false; e.Pointer.Capture(null);
             if (((Vector)(mouse - down)).Length > 3) BoxSelect();
-            InvalidateVisual(); return;
+            else if (!extendBox) ui.Activate(ui.model, ui.part);
+            ui.RequestFrame(this); return;
         }
         if (e.InitialPressMouseButton == MouseButton.Middle && !drag) return;
         if (drag && Creating && ((Vector)(e.GetPosition(this) - down)).Length > 5)

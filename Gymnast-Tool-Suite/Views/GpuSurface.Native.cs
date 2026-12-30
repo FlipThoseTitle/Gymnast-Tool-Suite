@@ -74,5 +74,7 @@ internal sealed partial class GpuSurface
     [DllImport("opengl32.dll", ExactSpelling = true)]
     static extern void glPixelStorei(uint name, int value);
     [DllImport("opengl32.dll", ExactSpelling = true)]
+    static extern void glFlush();
+    [DllImport("opengl32.dll", ExactSpelling = true)]
     static extern void glReadPixels(int x, int y, int width, int height, uint format, uint type, nint data);
 }

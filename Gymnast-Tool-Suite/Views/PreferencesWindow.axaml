@@ -41,10 +41,11 @@
     <StackPanel Margin="16,12" Spacing="9">
       <TextBlock Classes="title" Text="Scene playback"/>
       <Grid ColumnDefinitions="*,80,32">
-        <TextBlock VerticalAlignment="Center" Text="Frame rate"/>
-        <TextBox Name="Speed" Grid.Column="1" ToolTip.Tip="1 to 240 frames per second"/>
+        <TextBlock VerticalAlignment="Center" Text="Scene frame rate"/>
+        <TextBox Name="Speed" Grid.Column="1" ToolTip.Tip="Scene rate from 1 to 240 fps. The editor previews up to 60 frames per second."/>
         <TextBlock Grid.Column="2" VerticalAlignment="Center" Margin="7,0,0,0" Text="fps"/>
       </Grid>
+      <TextBlock Foreground="#505050" Text="Editor preview is capped at 60 fps."/>
       <Border Height="1" Background="#C2C8D0"/>
       <TextBlock Classes="title" Text="Shadow direction"/>
       <TextBlock Text="Drag the light on the sphere." Foreground="#414C5A"/>

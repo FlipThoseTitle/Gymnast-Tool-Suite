@@ -1,4 +1,8 @@
+using System.Runtime.CompilerServices;
 using static System.Math;
+using Avalonia.Media.Immutable;
+using Avalonia.Media.TextFormatting;
+using Avalonia.Media.Imaging;
 namespace Gymnast_Tool_Suite.Views;
 
 internal partial class Viewport : Surface
@@ -20,8 +24,8 @@ internal partial class Viewport : Surface
     Point mouse = new(-100, -100);
     public Viewport(MainView owner, int i)
     {
-        settle.Tick += (_, _) => { settle.Stop(); InvalidateVisual(); };
-        turn.Tick += AnimateTurn; ui = owner; Focusable = true; ClipToBounds = true; Margin = new(1.5); DetachedFromVisualTree += (_, _) => { rendered = -1; models = []; ReleaseTrails(); surface.Dispose(); picker.Dispose(); turn.Stop(); settle.Stop(); gpu?.Dispose(); gpu = null; };
+        settle.Tick += (_, _) => { settle.Stop(); owner.RequestFrame(this); };
+        ui = owner; Focusable = true; ClipToBounds = true; Margin = new(1.5); DetachedFromVisualTree += (_, _) => { rendered = -1; models = []; ClearPose(); capsuleMesh = []; floorImage?.Dispose(); floorImage = null; ReleaseTrails(); surface.Dispose(); picker.Dispose(); turning.Stop(); settle.Stop(); gpu?.Dispose(); gpu = null; };
         ortho = i > 0; yaw = i == 0 ? .42f : i == 2 ? MathF.PI / 2 : 0; pitch = i == 0 ? .27f : i == 3 ? MathF.PI / 2 : 0;
     }
     // Vector models face +Z in their rest pose. Look toward -Z at zero yaw
@@ -33,7 +37,11 @@ internal partial class Viewport : Surface
     double H => Bounds.Height;
     Point Nav => new(30, H - 30);
     float Scale(V p) => ortho ? zoom : zoom / MathF.Max(.08f, 1 + V.Dot(p - center, Forward) * zoom / (float)Max(H * 1.45, 1));
-    Point P(V v) => new(W / 2 + V.Dot(v - center, Right) * Scale(v), H / 2 - V.Dot(v - center, Up) * Scale(v));
+    Point P(V v)
+    {
+        var scale = Scale(v);
+        return new(W / 2 + V.Dot(v - center, Right) * scale, H / 2 - V.Dot(v - center, Up) * scale);
+    }
     V World(Point p, V origin) => origin + (Right * (float)(p.X - P(origin).X) - Up * (float)(p.Y - P(origin).Y)) / Scale(origin);
     readonly Dictionary<int, DepthSurface.Run[]> ghosts = [];
     (int w, int h, V target, float zoom, float pitch, float yaw, bool orthographic) view;
@@ -99,7 +107,13 @@ internal partial class Viewport : Surface
     float dpi = 1;
     readonly List<(Point start, Point end, V axis)> handles = [];
     bool Show(string n) => ui.show.Contains(n);
-    void GroundLine(DrawingContext c, Pen pen, V a, V b)
+    static readonly ImmutablePen perspectiveGrid = new(0xff939393, .8), orthoGrid = new(0x85939393, .8),
+        perimeter = new(0xff858585, 1.15), horizonPen = new(0xff949494, 1.25);
+    static readonly ImmutableSolidColorBrush groundFill = new(0xffc8c8c8);
+    static readonly IPen[] axisPens = colors.Select(color => (IPen)new Pen(color, 2)).ToArray();
+    static readonly Pen navPen = new(ink, .9), fixedPen = new(Brushes.Red, 1.4);
+    static readonly Vector[] directions = [new(1, 0), new(-1, 0), new(0, 1), new(0, -1)];
+    void GroundLine(DrawingContext c, IPen pen, V a, V b)
     {
         // Clip the floor at the same projection limit as the viewport guides.
         if (ortho) { c.DrawLine(pen, P(a), P(b)); return; }
@@ -110,45 +124,102 @@ internal partial class Viewport : Surface
         else if (db < near) b = V.Lerp(b, a, (near - db) / (da - db));
         c.DrawLine(pen, P(a), P(b));
     }
-    public override void Render(DrawingContext c)
+    static TextLayout CaptionText(string text, IBrush color) =>
+        new(text, Typeface.Default, 11, color);
+    static readonly TextLayout[] axisLabels = colors.Select((color, i) => CaptionText("XYZ"[i].ToString(), color)).ToArray();
+    static readonly TextLayout perspectiveLabel = CaptionText("Perspective", Brush.Parse("#202020")),
+        orthoLabel = CaptionText("Orthographic", Brush.Parse("#202020"));
+    RenderTargetBitmap? floorImage;
+    (Size size, double scale, V center, float zoom, float yaw, float pitch, bool ortho, bool axis) floorView;
+
+    void DrawFloor(DrawingContext c)
     {
-        handles.Clear(); gizmo = null;
         c.DrawRectangle(Brushes.White, null, new Rect(Bounds.Size));
         double horizon = ortho && !Aligned ? (Forward.Y < 0 ? 0 : H) : ortho ? P(default).Y : H / 2 - Tan(pitch) * H * 1.45;
         bool inverted = MathF.Cos(pitch) < -.001f;
         if (Abs(Forward.Y) > .9999f || ortho && !Aligned && Abs(Forward.Y) > .0001f)
             horizon = (Forward.Y < 0) != inverted ? 0 : H;
         horizon = Clamp(horizon, 0, H);
-        c.DrawRectangle(Brush.Parse("#C8C8C8"), null, inverted ? new Rect(0, 0, W, horizon) : new Rect(0, horizon, W, H - horizon));
+        c.DrawRectangle(groundFill, null, inverted ? new Rect(0, 0, W, horizon) : new Rect(0, horizon, W, H - horizon));
         if (Show("Grid"))
         {
-            var grid = new Pen(Brush.Parse(ortho ? "#85939393" : "#939393"), .8);
-            var perimeter = new Pen(Brush.Parse("#858585"), 1.15);
+            const int halfSize = 150, spacing = 10;
+            var grid = ortho ? orthoGrid : perspectiveGrid;
+
             if (ortho && Aligned)
             {
-                var origin = P(default); double gap = zoom * 10; while (gap < 12) gap *= 5;
+                var origin = P(default); double gap = zoom * spacing; while (gap < 12) gap *= 5;
                 for (double x = origin.X % gap; x < W; x += gap) c.DrawLine(grid, new(x, 0), new(x, H));
                 for (double y = origin.Y % gap; y < H; y += gap) c.DrawLine(grid, new(0, y), new(W, y));
             }
-            else for (int i = -150; i <= 150; i += 10)
+            else for (int i = -halfSize; i <= halfSize; i += spacing)
             {
-                GroundLine(c, Abs(i) == 150 ? perimeter : grid, new(i, 0, -100), new(i, 0, 100));
-                if (Abs(i) <= 100) GroundLine(c, Abs(i) == 100 ? perimeter : grid, new(-150, 0, i), new(150, 0, i));
+                var pen = Abs(i) == halfSize ? perimeter : grid;
+                GroundLine(c, pen, new(i, 0, -halfSize), new(i, 0, halfSize));
+                GroundLine(c, pen, new(-halfSize, 0, i), new(halfSize, 0, i));
             }
         }
         if (horizon > 0 && horizon < H)
-            c.DrawLine(new Pen(Brush.Parse("#949494"), 1.25), new(0, horizon), new(W, horizon));
+            c.DrawLine(horizonPen, new(0, horizon), new(W, horizon));
         if (Show("Origin Axis")) for (int i = 0; i < 3; i++)
         {
-            var tip = P(axes[i] * 35); c.DrawLine(new Pen(colors[i], 2), P(default), tip);
-            Label(c, "XYZ"[i].ToString(), tip.X + 3, tip.Y - 9, colors[i]);
+            var tip = P(axes[i] * 35); c.DrawLine(axisPens[i], P(default), tip);
+            axisLabels[i].Draw(c, new Point(tip.X + 3, tip.Y - 9));
         }
+    }
+
+    void DrawBackground(DrawingContext c)
+    {
+        double displayScale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+        var key = (Bounds.Size, displayScale, center, zoom, yaw, pitch, ortho, Show("Origin Axis"));
+        // Rasterize only after the camera settles. A moving view draws directly
+        // and never stretches an old image to fit the new projection.
+        if (floorView != key || !Show("Grid"))
+        {
+            floorImage?.Dispose();
+            floorImage = null;
+            floorView = key;
+            DrawFloor(c);
+        }
+        else
+        {
+            if (floorImage == null)
+            {
+                var size = PixelSize.FromSize(Bounds.Size, displayScale);
+                floorImage = new RenderTargetBitmap(size, new(96 * displayScale, 96 * displayScale));
+                using var target = floorImage.CreateDrawingContext();
+                DrawFloor(target);
+            }
+            c.DrawImage(floorImage, new Rect(floorImage.Size));
+        }
+    }
+
+    // For link-like selections the red scale handle follows End1 -> End2.
+    // Keep the reference axis away from parallel, including vertical links.
+    V[] GizmoAxes()
+    {
+        if (ui.tool != "Scale" || ui.selected.LastOrDefault() is not { } item ||
+            item.Type is not ("Edge" or "Muscle" or "Capsule")) return axes;
+        var index = ui.RenderIndex(ui.model);
+        if (item.Type == "Capsule" && !index.TryGetValue(item["Edge"], out item)) return axes;
+        if (!index.TryGetValue(item["End1"], out var a) || !index.TryGetValue(item["End2"], out var b)) return axes;
+        var delta = b.Position - a.Position;
+        if (delta.LengthSquared() < 1e-10f) return axes;
+        var x = V.Normalize(delta);
+        var z = V.Normalize(V.Cross(x, Abs(x.Y) < .99f ? V.UnitY : V.UnitZ));
+        return [x, V.Cross(z, x), z];
+    }
+
+    public override void Render(DrawingContext c)
+    {
+        handles.Clear(); gizmo = null;
         if (W < 1 || H < 1) return;
+        double displayScale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
         DrawScene(c);
         if (ui.PickingPivot) { DrawPivotNodes(c); return; }
         if (Show("Trajectory Path")) DrawTrails(c); else if (trailImage != null) ReleaseTrails();
         if (boxing && ((Vector)(mouse - down)).Length > 3)
-            c.DrawRectangle(Brush.Parse("#223A7ACF"), new Pen(Brush.Parse("#245798"), 1, dashStyle: DashStyle.Dash), Box);
+            c.DrawRectangle(Brush.Parse("#223A7ACF"), new Pen(Brush.Parse("#245798"), 1), Box);
         if (drag && recorded && moving.Count == 1 && ui.tool is "Move" or "Select")
         {
             var actual = P(moving.First().Position);
@@ -160,6 +231,7 @@ internal partial class Viewport : Surface
             var set = ui.model.Vertices(ui.selected);
             if (set.Count > 0)
             {
+                var basis = GizmoAxes();
                 var pivot = ui.Pivot(set); var p = P(pivot); gizmo = p;
                 bool centerActive = drag ? axis == default : hoverCenter;
                 bool ballActive = drag ? trackball : hoverBall;
@@ -168,11 +240,11 @@ internal partial class Viewport : Surface
                         p, BallRadius, BallRadius);
                 for (int i = 0; i < 3; i++)
                 {
-                    bool lit = (drag ? axis : hover) == axes[i];
+                    bool lit = (drag ? axis : hover) == basis[i];
                     var color = lit ? gold : colors[i];
                     if (ui.tool == "Rotate")
                     {
-                        var u = axes[(i + 1) % 3]; var v = axes[(i + 2) % 3];
+                        var u = basis[(i + 1) % 3]; var v = basis[(i + 2) % 3];
                         float radius = 63 / Scale(pivot);
                         var prev = P(pivot + u * radius);
                         var pen = new Pen(color, lit ? 2 : 1.2);
@@ -180,11 +252,11 @@ internal partial class Viewport : Surface
                         {
                             float angle = MathF.Tau * j / 72;
                             var next = P(pivot + radius * (u * MathF.Cos(angle) + v * MathF.Sin(angle)));
-                            c.DrawLine(pen, prev, next); handles.Add((prev, next, axes[i])); prev = next;
+                            c.DrawLine(pen, prev, next); handles.Add((prev, next, basis[i])); prev = next;
                         }
                         continue;
                     }
-                    var b = P(pivot + axes[i] * 65 / Scale(pivot));
+                    var b = P(pivot + basis[i] * 65 / Scale(pivot));
                     if (((Vector)(b - p)).Length < 8) continue;
                     if (ui.tool == "Move")
                     {
@@ -200,7 +272,7 @@ internal partial class Viewport : Surface
                         c.DrawLine(new Pen(color, lit ? 2.5 : 1.6), p, b);
                         c.DrawEllipse(color, null, b, 4, 4);
                     }
-                    handles.Add((p, b, axes[i]));
+                    handles.Add((p, b, basis[i]));
                 }
                 if (ui.tool == "Move")
                 {
@@ -238,15 +310,14 @@ internal partial class Viewport : Surface
             }
             foreach (var x in ui.chain.TakeLast(ui.tool == "Triangle tool" ? 2 : 1)) c.DrawLine(new Pen(ui.tool == "Muscle" ? Brushes.Red : ink, 1.7), P(x.Position), mouse);
         }
-        Label(c, ortho ? "Orthographic" : "Perspective", 13, 10);
+        (ortho ? orthoLabel : perspectiveLabel).Draw(c, new Point(13, 10));
         // The square supplies all four arrow bases. Draw each shared edge once.
-        double displayScale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
         double Align(double n) => (Math.Floor(n * displayScale) + .5) / displayScale;
         var a = new Point(Align(Nav.X), Align(Nav.Y));
         double half = Math.Round(9 * displayScale) / displayScale;
-        var navPen = new Pen(ink, .9);
+
         c.DrawRectangle(null, navPen, new(a.X - half, a.Y - half, 2 * half, 2 * half));
-        foreach (var v in new Vector[] { new(1, 0), new(-1, 0), new(0, 1), new(0, -1) })
+        foreach (var v in directions)
         {
             Vector k = new(-v.Y * half, v.X * half);
             var tip = a + v * (2 * half);
@@ -266,7 +337,7 @@ internal partial class Viewport : Surface
             settle.Stop();
             settle.Start();
         }
-        InvalidateVisual();
+        ui.RequestFrame(this);
     }
     float PixelRatio()
     {
@@ -274,7 +345,7 @@ internal partial class Viewport : Surface
         // Reserve software supersampling for static scenes. At 2x each animated
         // frame otherwise clears and copies four times as many pixels.
         return software && native < 1.5 && W * H < 1300000 && !ui.Playing &&
-            !settle.IsEnabled && !turn.IsEnabled && !recorded &&
+            !settle.IsEnabled && !turning.IsRunning && !recorded &&
             !ui.scene.Models.Any(m => m.Parts.Any(p => p.Keys.Count != 0)) ? 2 : native;
     }
     long rendered = -1;
@@ -291,6 +362,7 @@ internal partial class Viewport : Surface
         if (rendered == ui.Revision && dpi == ratio &&
             view == ((int)Ceiling(W * ratio), (int)Ceiling(H * ratio), center, zoom, pitch, yaw, ortho))
         {
+            DrawBackground(context);
             if (gpu != null) gpu.Redisplay(context, new Rect(Bounds.Size));
             else surface.Redisplay(context, new Rect(Bounds.Size));
             DrawMarkers(context); return;
@@ -351,6 +423,7 @@ internal partial class Viewport : Surface
         c.DrawLine(marker, new(point.X, point.Y - 14), new(point.X, point.Y + 14));
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     void RenderScene(DrawingContext context)
     {
         dpi = PixelRatio();
@@ -367,12 +440,20 @@ internal partial class Viewport : Surface
         depth.Begin(width, height, center, Right, Up, Forward, zoom * dpi, ortho, Show("Silhouette Mode"));
         // A camera move changes projections only. Scene edits and animation ticks advance Revision.
         if (rendered != ui.Revision)
-            models = ui.scene.Models.Select(m => (m, m.Index(), ui.Positions(m))).ToArray();
+        {
+            models = ui.scene.Models.Select(m => (m, ui.RenderIndex(m), ui.Positions(m))).ToArray();
+            ClearPose();
+            foreach (var (m, items, pos) in models)
+            {
+                DrawPose(m, items, pos, false, prepare: true);
+                PrepareRig(m, items, pos);
+            }
+        }
         int now = ui.scene.Frame;
         if (Show("Shadow"))
         {
             depth.BeginMask(47, ui.sun.Slope);
-            foreach (var (m, items, pos) in models) DrawPose(m, items, pos, rigFallback: false);
+            DrawFigures();
         }
         if (ui.onion != 0)
         {
@@ -382,7 +463,7 @@ internal partial class Viewport : Surface
             {
                 int alpha = ui.onion == 3 ? Max(10, 70 / (1 + Abs(now - f) / 3)) : 62;
                 if (gpu == null && ghosts.TryGetValue(f, out var saved)) { depth.Replay(saved, alpha); continue; }
-                bool capture = cachedRuns < 2_000_000 && ghosts.Count < 4096 && !right && !turn.IsEnabled;
+                bool capture = cachedRuns < 2_000_000 && ghosts.Count < 4096 && !right && !turning.IsRunning;
                 depth.BeginMask(alpha, capture: capture);
                 if (gpu?.Replay(f) == true) continue;
                 foreach (var (m, items, _) in animated) DrawPose(m, items, m.Positions(f), rigFallback: true);
@@ -391,49 +472,44 @@ internal partial class Viewport : Surface
             }
         }
         depth.Solid();
-        foreach (var (m, items, pos) in models) DrawPose(m, items, pos, false);
+        DrawFigures();
         if (Show("Edges") || Show("Muscles"))
         {
             if (Show("Silhouette Mode"))
             {
                 depth.Solid(true);
-                foreach (var (m, items, pos) in models) DrawRig(m, items, pos, 0, true);
+                DrawLinks(true);
             }
             depth.Solid(true);
-            foreach (var (m, items, pos) in models) DrawRig(m, items, pos, 0);
+            DrawLinks(false);
         }
-        depth.Present(context, new Rect(Bounds.Size));
-        rendered = ui.Revision; nodeDots.Clear(); fixedPoints.Clear(); markers.Clear(); massTargets.Clear(); computedTargets.Clear();
-        foreach (var (m, items, pos) in models)
+        // Let the GPU resolve the samples while we prepare the floor and markers.
+        gpu?.BeginResolve();
+        DrawBackground(context);
+        nodeDots.Clear(); fixedPoints.Clear(); markers.Clear(); massTargets.Clear(); computedTargets.Clear();
+        if (Show("Nodes") && !ui.PickingPivot)
         {
-            // Nodes are always in front of the rig. Project once, then reuse these
-            // dots on overlay redraws without another depth clear or GPU readback.
-            if (Show("Nodes") && !ui.PickingPivot)
+            float distance = (float)(H * 1.45) / zoom;
+            var forward = Forward;
+            foreach (var (node, position, pinned) in nodes)
             {
-                float distance = (float)(H * 1.45) / zoom;
-                foreach (var node in items.Values)
-                {
-                    if (!node.Point || node.Type == "CenterOfMass" || node.F("Visible", 1) == 0) continue;
-                    var position = pos[node.Name];
-                    float z = V.Dot(position - center, Forward);
-                    if (!ortho && z + distance < DepthSurface.NearPlane(distance)) continue;
-                    var point = P(position);
-                    if (point.X < -7 || point.X > W + 7 || point.Y < -7 || point.Y > H + 7) continue;
-                    nodeDots.Add((point, z, ui.selected.Contains(node)));
-                    if (node.F("Fixed") != 0) fixedPoints.Add(point);
-                }
+                float z = V.Dot(position - center, forward);
+                if (!ortho && z + distance < DepthSurface.NearPlane(distance)) continue;
+                var point = P(position);
+                if (point.X < -7 || point.X > W + 7 || point.Y < -7 || point.Y > H + 7) continue;
+                nodeDots.Add((point, z, ui.selected.Contains(node)));
+                if (pinned) fixedPoints.Add(point);
             }
-            if (!Show("Center of Mass")) continue;
-            var centers = items.Values.Where(e => e.Type == "CenterOfMass").ToArray();
-            foreach (var node in centers.Where(e => e.F("Visible", 1) != 0))
-            {
-                var position = pos[node.Name];
-                markers.Add((position, ui.selected.Contains(node)));
-                massTargets.Add((m, node, P(position)));
-            }
-            if (centers.Length == 0 && WeightedCenter(items.Values, pos) is V computed) { computedTargets.Add((m, P(computed))); markers.Add((computed, false)); }
+        }
+        foreach (var (model, node, position) in centersOfMass)
+        {
+            markers.Add((position, node != null && ui.selected.Contains(node)));
+            if (node == null) computedTargets.Add((model, P(position)));
+            else massTargets.Add((model, node, P(position)));
         }
         nodeDots.Sort(static (a, b) => b.depth.CompareTo(a.depth));
+        depth.Present(context, new Rect(Bounds.Size));
+        rendered = ui.Revision;
         DrawMarkers(context);
     }
     void DrawMarkers(DrawingContext context)
@@ -450,10 +526,71 @@ internal partial class Viewport : Surface
             double radius = dot.selected ? 4 : 2.8;
             context.DrawEllipse(dot.selected ? nodeSelected : contrast ? Brushes.White : nodeInk, null, dot.point, radius, radius);
         }
-        foreach (var p in fixedPoints) context.DrawRectangle(null, new Pen(Brushes.Red, 1.4), new(p.X - 6, p.Y - 6, 12, 12));
+        foreach (var p in fixedPoints) context.DrawRectangle(null, fixedPen, new(p.X - 6, p.Y - 6, 12, 12));
         foreach (var (position, active) in markers) DrawMass(context, position, active);
     }
-    void DrawPose(Model m, Dictionary<string, Element> items, Dictionary<string, V> d, bool rigFallback)
+    // Preserve XML order for coincident faces. Only world-space geometry survives
+    // camera moves. Shadows, projection and lighting still use the current view.
+    readonly List<(Model model, Element item, int offset, V a, V b, V c)> figures = [];
+    DepthSurface.Sample[] capsuleMesh = [];
+    int meshLength;
+
+    readonly List<(Model model, Element link, V a, V b)> links = [];
+    readonly List<(Element node, V position, bool pinned)> nodes = [];
+    readonly List<(Model model, Element? node, V position)> centersOfMass = [];
+
+    void ClearPose()
+    {
+        figures.Clear(); meshLength = 0;
+        links.Clear(); nodes.Clear(); centersOfMass.Clear();
+    }
+
+    void PrepareRig(Model m, Dictionary<string, Element> items, Dictionary<string, V> pos)
+    {
+        bool hasCenter = false, showMass = Show("Center of Mass");
+        foreach (var e in items.Values)
+        {
+            if (e.Type == "CenterOfMass")
+            {
+                hasCenter = true;
+                if (showMass && e.F("Visible", 1) != 0) centersOfMass.Add((m, e, pos[e.Name]));
+            }
+            else if (e.Point && Show("Nodes") && e.F("Visible", 1) != 0)
+                nodes.Add((e, pos[e.Name], e.F("Fixed") != 0));
+            else if (e.Type is "Edge" or "Muscle" && Show(e.Type == "Edge" ? "Edges" : "Muscles") &&
+                     e.F("Visible", 1) != 0 && pos.TryGetValue(e["End1"], out var a) && pos.TryGetValue(e["End2"], out var b))
+                links.Add((m, e, a, b));
+        }
+        if (showMass && !hasCenter && WeightedCenter(items.Values, pos) is V computed)
+            centersOfMass.Add((m, null, computed));
+    }
+
+    void DrawLinks(bool border)
+    {
+        bool contrast = Show("Silhouette Mode");
+        foreach (var (model, link, a, b) in links)
+            DrawLink(model, link, a, b, ui.selected.Contains(link), contrast, border);
+    }
+
+    void DrawLink(Model model, Element link, V a, V b, bool active, bool contrast, bool border)
+    {
+        depth.Object(model, link, active);
+        if (border) depth.Segment(a, b, dpi * (active ? 2.3f : 1.75f), 0x111111);
+        else depth.Segment(a, b, dpi * (active ? 1.6f : .7f), link.Type == "Edge" ? contrast ? 0xffffff : 0x080808 : contrast ? 0xff6666 : 0xc32222);
+    }
+
+    void DrawFigures()
+    {
+        foreach (var (model, item, offset, a, b, c) in figures)
+        {
+            depth.Object(model, item, ui.selected.Contains(item));
+            if (offset < 0) depth.Triangle(a, b, c);
+            else depth.Capsule(capsuleMesh.AsSpan(offset, DepthSurface.CapsuleSize));
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    void DrawPose(Model m, Dictionary<string, Element> items, Dictionary<string, V> d, bool rigFallback, bool prepare = false)
     {
         bool surface = false;
         foreach (var e in items.Values)
@@ -461,17 +598,31 @@ internal partial class Viewport : Surface
             if (e.Type is not ("Triangle" or "Capsule") || !Show(e.Type) || e.F("Visible", 1) == 0) continue;
             if (e.Type == "Triangle" && d.TryGetValue(e["Node1"], out var a) && d.TryGetValue(e["Node2"], out var b) && d.TryGetValue(e["Node3"], out var c))
             {
-                depth.Object(m, e, ui.selected.Contains(e)); depth.Triangle(a, b, c); surface = true;
+                if (prepare) figures.Add((m, e, -1, a, b, c));
+                else { depth.Object(m, e, ui.selected.Contains(e)); depth.Triangle(a, b, c); }
+                surface = true;
             }
             if (e.Type == "Capsule" && items.TryGetValue(e["Edge"], out var edge) && d.TryGetValue(edge["End1"], out var start) && d.TryGetValue(edge["End2"], out var end))
             {
-                depth.Object(m, e, ui.selected.Contains(e));
-                float r = Max(0, e.F("Radius1", 3));
-                depth.Capsule(V.Lerp(start, end, e.F("Margin1")), V.Lerp(end, start, e.F("Margin2")), r, Max(0, e.F("Radius2", r))); surface = true;
+                var first = V.Lerp(start, end, e.F("Margin1"));
+                var last = V.Lerp(end, start, e.F("Margin2"));
+                float r = Max(0, e.F("Radius1", 3)), s = Max(0, e.F("Radius2", r));
+                if (prepare)
+                {
+                    const int size = DepthSurface.CapsuleSize;
+                    if (meshLength + size > capsuleMesh.Length)
+                        Array.Resize(ref capsuleMesh, Max(size * 8, capsuleMesh.Length * 2));
+                    DepthSurface.BuildCapsule(first, last, r, s, capsuleMesh.AsSpan(meshLength, size));
+                    figures.Add((m, e, meshLength, default, default, default));
+                    meshLength += size;
+                }
+                else { depth.Object(m, e, ui.selected.Contains(e)); depth.Capsule(first, last, r, s); }
+                surface = true;
             }
         }
         if (rigFallback && !surface) { DrawRig(m, items, d, 0); DrawRig(m, items, d, 1); }
     }
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     void DrawRig(Model m, Dictionary<string, Element> items, Dictionary<string, V> d, int points, bool border = false)
     {
         bool contrast = Show("Silhouette Mode") && !picking;
@@ -488,11 +639,9 @@ internal partial class Viewport : Surface
                 if (border) depth.Segment(d[e.Name], d[e.Name], dpi * (active ? 5 : 4), 0x111111);
                 else depth.Segment(d[e.Name], d[e.Name], dpi * (active ? 4 : 2.8f), contrast ? 0xffffff : 0x090909);
             }
-            else if (e.Type is "Edge" or "Muscle" && Show(e.Type + "s") && d.TryGetValue(e["End1"], out var a) && d.TryGetValue(e["End2"], out var b))
+            else if (e.Type is "Edge" or "Muscle" && Show(e.Type == "Edge" ? "Edges" : "Muscles") && d.TryGetValue(e["End1"], out var a) && d.TryGetValue(e["End2"], out var b))
             {
-                depth.Object(m, e, active);
-                if (border) depth.Segment(a, b, dpi * (active ? 2.3f : 1.75f), 0x111111);
-                else depth.Segment(a, b, dpi * (active ? 1.6f : .7f), e.Type == "Edge" ? contrast ? 0xffffff : 0x080808 : contrast ? 0xff6666 : 0xc32222);
+                DrawLink(m, e, a, b, active, contrast, border);
             }
         }
     }

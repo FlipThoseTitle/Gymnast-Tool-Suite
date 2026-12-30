@@ -107,7 +107,7 @@ public partial class MainView
         {
             if (HoveredPivot == node) return;
             HoveredPivot = node;
-            foreach (var camera in cameras.Take(windows)) camera.InvalidateVisual();
+            foreach (var camera in cameras.Take(windows)) RequestFrame(camera);
         }
         Viewport? navigating = null;
         IPointer? pointer = null;

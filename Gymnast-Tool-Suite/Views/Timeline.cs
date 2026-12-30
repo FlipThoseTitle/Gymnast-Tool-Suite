@@ -1,3 +1,4 @@
+using Avalonia.Media.TextFormatting;
 using Avalonia.Media.Imaging;
 namespace Gymnast_Tool_Suite.Views;
 
@@ -18,8 +19,8 @@ internal sealed class Timeline(MainView ui) : Surface
 {
     const int LabelWidth = 178, FrameStart = LabelWidth + 12, RulerHeight = 28, EndSpace = 94, RowHeight = 28, MinCell = 7;
     static readonly IBrush BeyondEnd = Brush.Parse("#D4D4D4");
-    static readonly IBrush EndLine = Brush.Parse("#A45400");
-    static readonly IBrush EndFlag = Brush.Parse("#FFCA70");
+    static readonly IBrush EndLine = Brush.Parse("#B91C1C");
+    static readonly IBrush EndFlag = Brush.Parse("#D52222");
     static readonly IBrush Paper = Brush.Parse("#F0F0F0");
     static readonly IBrush Lavender = Brush.Parse("#C6C6E5");
     static readonly IBrush KeyBlue = Brush.Parse("#6567FF");
@@ -29,10 +30,12 @@ internal sealed class Timeline(MainView ui) : Surface
     static readonly Typeface Face = new("Segoe UI");
 
     (Model Model, Part Source)[] layers = [];
-    readonly Dictionary<string, FormattedText> labels = [];
+    readonly Dictionary<(string text, bool white), TextLayout> labels = [];
+    readonly Queue<(string text, bool white)> labelOrder = [];
     enum ActionMode { None, Scrub, Select, Move }
     ActionMode mode;
     int anchor = -1, tip = -1;
+    int? rangeStart;
     bool extend, remove;
     HashSet<int> original = [];
     string? hover;
@@ -60,6 +63,7 @@ internal sealed class Timeline(MainView ui) : Surface
         if (selectionLayer != ui.part)
         {
             ui.interval.Clear();
+            rangeStart = null;
             mode = ActionMode.None;
             original.Clear();
         }
@@ -69,7 +73,7 @@ internal sealed class Timeline(MainView ui) : Surface
         layers = ui.scene.Models.SelectMany(m => m.Parts.Where(p => p.Layer).Select(p => (m, p))).ToArray();
         MinWidth = FrameStart + (zoomCell ?? MinCell) * (ui.scene.End + 1) + EndSpace;
         MinHeight = RulerHeight + RowHeight * layers.Length + 1;
-        InvalidateVisual();
+        ui.RequestFrame(this);
     }
 
     internal void Wheel(object? sender, PointerWheelEventArgs e)
@@ -94,7 +98,7 @@ internal sealed class Timeline(MainView ui) : Surface
         // Update the scroll extent before anchoring the frame beneath the pointer.
         ui.Scroll.UpdateLayout();
         ui.Scroll.Offset = new Vector(frame * next - x, Top);
-        InvalidateVisual();
+        ui.RequestFrame(this);
     }
 
     public void Follow()
@@ -105,18 +109,35 @@ internal sealed class Timeline(MainView ui) : Surface
             ui.Scroll.Offset = new Vector(Math.Max(0, ui.scene.Frame * Cell - (WidthInView - LabelWidth) * .32), Top);
     }
 
-    FormattedText Text(string value)
+    TextLayout Text(string value, bool white = false)
     {
-        if (labels.TryGetValue(value, out var text)) return text;
-        if (labels.Count >= 512) labels.Clear();
-        return labels[value] = new FormattedText(value, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-                                                Face, 12, Brushes.Black);
+        var key = (value, white);
+        if (labels.TryGetValue(key, out var text)) return text;
+        text = new TextLayout(value, Face, 12, white ? Brushes.White : Brushes.Black);
+        labelOrder.Enqueue(key);
+        return labels[key] = text;
+    }
+
+    // Retire only the oldest labels between draws. A long clip should not
+    // force all ruler labels to be formatted again in one frame.
+    void TrimLabels(int limit)
+    {
+        while (labelOrder.Count > limit)
+            if (labels.Remove(labelOrder.Dequeue(), out var layout)) layout.Dispose();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        TrimLabels(0);
+        ReleaseGrid();
+        base.OnDetachedFromVisualTree(e);
     }
 
     // Only draw visible rows and columns. Integer boundaries keep neighboring cells
     // on a single shared, high-contrast grid line at standard desktop scaling.
     public override void Render(DrawingContext c)
     {
+        TrimLabels(512);
         double w = WidthInView, h = ui.Scroll.Viewport.Height;
         if (w <= LabelWidth) return;
         if (h <= 0) h = ui.Scroll.Bounds.Height;
@@ -152,15 +173,15 @@ internal sealed class Timeline(MainView ui) : Surface
             {
                 Block(BeyondEnd, limit, Top, right - limit, h);
                 Block(EndLine, limit, Top, 2, h);
-                var flag = Text("End " + ui.scene.End);
+                var flag = Text("End " + ui.scene.End, white: true);
                 double flagX = limit + 2;
                 Block(EndFlag, flagX, Top + 2, flag.Width + 10, 23);
-                c.DrawText(flag, new(flagX + 5, Top + 5));
+                flag.Draw(c, new(flagX + 5, Top + 5));
             }
             // Ruler numbers use the same centers as the cells below. Keep the
             // playhead readable even at the first or final frame of a long clip.
             bool visible = cursor >= left && cursor < right;
-            var number = Text(ui.scene.Frame.ToString(CultureInfo.InvariantCulture));
+            var number = Text(ui.scene.Frame.ToString(CultureInfo.InvariantCulture), white: true);
             double tagWidth = Math.Ceiling(number.Width) + 10;
             double tagX = Math.Clamp(cursor - tagWidth / 2, left + 1, Math.Max(left + 1, Math.Min(right, limit) - tagWidth));
             for (int i = first; i <= last; i++)
@@ -173,14 +194,13 @@ internal sealed class Timeline(MainView ui) : Surface
                 if (i == 0) tx = Math.Max(tx, LabelWidth + 1);
                 if (i == ui.scene.End) tx = Math.Min(tx, Boundary(i + 1) - tick.Width - 1);
                 if (visible && tx < tagX + tagWidth + 2 && tx + tick.Width > tagX - 2) continue;
-                c.DrawText(tick, new(tx, Top + 4));
+                tick.Draw(c, new(tx, Top + 4));
             }
             if (visible)
             {
                 Block(Brushes.Black, cursor - 1, Top, 2, h);
                 Block(Brushes.Black, tagX, Top, tagWidth, 21);
-                c.DrawText(new FormattedText(ui.scene.Frame.ToString(CultureInfo.InvariantCulture),
-                    CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Face, 12, Brushes.White), new(tagX + 5, Top + 2));
+                number.Draw(c, new(tagX + 5, Top + 2));
                 Poly(c, Brushes.Black, new(cursor - 4, Top + 21), new(cursor + 4, Top + 21), new(cursor, y0));
             }
         }
@@ -209,14 +229,14 @@ internal sealed class Timeline(MainView ui) : Surface
                 if (active) Block(Brushes.Black, Offset, y, 3, RowHeight);
                 var title = Text(model.Name + "  /  " + source.Name);
                 using (c.PushClip(new Rect(Offset + 7, y, LabelWidth - 12, RowHeight)))
-                    c.DrawText(title, new(Offset + 8, y + Math.Floor((RowHeight - title.Height) / 2)));
+                    title.Draw(c, new(Offset + 8, y + Math.Floor((RowHeight - title.Height) / 2)));
                 Block(GridInk, Offset, y, LabelWidth, 1);
                 Block(GridInk, Offset, y + RowHeight, LabelWidth, 1);
             }
             using (c.PushClip(new Rect(left, y0, w - LabelWidth, Math.Max(0, h - RulerHeight))))
             {
                 if (layers.Length == 0)
-                    c.DrawText(Text("Drag from Hierarchy or click +"), new(left + 10, y0 + 8));
+                    Text("Drag from Hierarchy or click +").Draw(c, new(left + 10, y0 + 8));
                 for (int row = firstRow; row <= lastRow; row++)
                 {
                     int y = RulerHeight + row * RowHeight;
@@ -270,7 +290,7 @@ internal sealed class Timeline(MainView ui) : Surface
             }
         }
         Block(Brushes.White, Offset, Top, w, RulerHeight);
-        c.DrawText(Text("Model"), new(Offset + 8, Top + 5));
+        Text("Model").Draw(c, new(Offset + 8, Top + 5));
         Block(GridInk, Offset, y0 - 1, w, 1);
         Block(GridInk, left, Top, 1, h);
     }
@@ -326,6 +346,7 @@ internal sealed class Timeline(MainView ui) : Surface
         }
         ui.part.Layer = true;
         ui.scene.End = Math.Max(ui.scene.End, last);
+        rangeStart = start;
         ui.Seek(start);
         ui.Refresh();
         Follow();
@@ -387,6 +408,13 @@ internal sealed class Timeline(MainView ui) : Surface
             if (buttons.IsLeftButtonPressed) { ui.interval.Clear(); ui.Draw(); }
             return;
         }
+        // The second press must not toggle a key or undo the first Ctrl click.
+        if (!ruler && !label && buttons.IsLeftButtonPressed && e.ClickCount == 2 &&
+            ui.part == layers[row].Source && Frame(p) == tip)
+        {
+            e.Handled = true;
+            return;
+        }
         ui.Stop();
         if (!ruler && ui.part != layers[row].Source) ui.Activate(layers[row].Model, layers[row].Source);
         e.Handled = true;
@@ -415,13 +443,15 @@ internal sealed class Timeline(MainView ui) : Surface
             if (ruler) ui.Seek(tip);
             else
             {
-                extend = (e.KeyModifiers & (KeyModifiers.Shift | KeyModifiers.Control)) != 0;
+                bool range = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+                extend = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+                if (range) anchor = Math.Clamp(rangeStart ?? ui.scene.Frame, 0, ui.scene.End);
+                else rangeStart = anchor;
                 original.Clear();
                 if (extend) original.UnionWith(ui.interval);
-                remove = extend && original.Contains(anchor);
+                remove = extend && !range && original.Contains(anchor);
                 SelectSpan();
-                if (!extend) ui.Seek(tip);
-                if (e.ClickCount == 2 && !extend) ui.Run("Key");
+                if (!extend && !range) ui.Seek(tip);
             }
         }
         else return;
@@ -433,7 +463,7 @@ internal sealed class Timeline(MainView ui) : Surface
     {
         delta = Math.Clamp(frame - anchor, -original.Min(), ui.scene.End - original.Max());
         blocked = original.Any(i => ui.part.Keys.ContainsKey(i + delta) && !original.Contains(i + delta));
-        InvalidateVisual();
+        ui.RequestFrame(this);
     }
 
     void CommitMove()
@@ -449,6 +479,7 @@ internal sealed class Timeline(MainView ui) : Surface
             keys.Add(key.Frame + delta, key.Pose);
             ui.interval.Add(key.Frame + delta);
         }
+        rangeStart = anchor + delta;
         ui.Seek(anchor + delta);
         ui.Refresh();
     }
@@ -472,14 +503,14 @@ internal sealed class Timeline(MainView ui) : Surface
             int i = Row(p);
             string? hint = p.Y < Top + RulerHeight ? "Drag the ruler to scrub without changing the selection"
                 : i >= 0 && i < layers.Length ? layers[i].Model.Name + " / " + layers[i].Source.Name
-                    + "   ·   Drag to select, Shift-click to toggle, middle-drag to move keys" : null;
+                    + "   ·   Drag or Shift-click for a range, Ctrl-click to toggle, middle-drag to move keys" : null;
             if (hint != hover) ToolTip.SetTip(this, hover = hint);
             return;
         }
         int n = Frame(p);
         if (n == tip) return;
         tip = n;
-        if (mode == ActionMode.Scrub) ui.Seek(tip);
+        if (mode == ActionMode.Scrub) ui.Scrub(tip);
         else if (mode == ActionMode.Move) PreviewMove(tip);
         else
         {
@@ -497,6 +528,7 @@ internal sealed class Timeline(MainView ui) : Surface
             PreviewMove(Frame(e.GetPosition(this)));
             CommitMove();
         }
+        if (mode == ActionMode.Scrub) ui.FinishScrub();
         mode = ActionMode.None;
         original.Clear();
         e.Pointer.Capture(null);
@@ -505,9 +537,10 @@ internal sealed class Timeline(MainView ui) : Surface
 
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
+        if (mode == ActionMode.Scrub) ui.FinishScrub();
         mode = ActionMode.None;
         original.Clear();
-        InvalidateVisual();
+        ui.RequestFrame(this);
         base.OnPointerCaptureLost(e);
     }
 }

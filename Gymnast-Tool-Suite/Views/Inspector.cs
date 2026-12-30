@@ -172,10 +172,11 @@ public partial class MainView
             Fields.Children.Add(grid);
             if (set == null) return;
 
+            SelectionState? beforeSelection = null;
             void Commit(string before)
             {
                 if (axis && source.Layer) source.Key(scene.Frame);
-                if (scene.Save() != before) { undo.Push(before); redo.Clear(); }
+                if (scene.Save() != before) PushUndo(before, beforeSelection!);
                 Dispatcher.UIThread.Post(Refresh);
             }
             void Revert(string before, Exception error)
@@ -197,6 +198,7 @@ public partial class MainView
             {
                 if (editor.Text == text && !confirmTotal) return;
                 confirmTotal = false;
+                beforeSelection = CaptureSelection();
                 var old = scene.Save();
                 try
                 {
@@ -246,6 +248,7 @@ public partial class MainView
                 }, step, positive ? 0 : double.MinValue, whole: whole, begin: () =>
                 {
                     Stop();
+                    beforeSelection = CaptureSelection();
                     beforeDrag = scene.Save();
                     if (axis) initial = owner.Items.Where(e => e.Point).ToDictionary(e => e, e => e.Position);
                 });
@@ -418,14 +421,17 @@ public partial class MainView
     }
     void Edit(string n)
     {
-        joint = null;
         if (n == "Select All") { SelectGroup(model, model.Items.Where(Allows)); return; }
-        selectedSections.Clear(); selectedSources.Clear(); modelSelected = false;
+        void BeginEdit()
+        {
+            Record();
+            selectedSections.Clear(); selectedSources.Clear(); modelSelected = false; joint = null;
+        }
         if (n is "Create MacroNode" or "Create CenterOfMass")
         {
             var nodes = selected.Where(x => x.Type == "Node").ToArray();
             if (nodes.Length == 0) throw new InvalidDataException("Select one or more regular nodes first.");
-            Record(); var type = n == "Create MacroNode" ? "MacroNode" : "CenterOfMass";
+            BeginEdit(); var type = n == "Create MacroNode" ? "MacroNode" : "CenterOfMass";
             var taken = model.Index().Keys.ToHashSet();
             var name = type == "CenterOfMass" && !taken.Contains("COM") ? "COM" : Model.Unique(taken, type + "-");
             var mass = nodes.Sum(x => x.F("Mass", 1));
@@ -446,7 +452,7 @@ public partial class MainView
             clipboard = model.Items.Where(group.Contains).Select(x => new Element { Name = x.Name, A = new(x.A) }).ToList();
             if (n == "Copy") return;
         }
-        Record(); chain.Clear();
+        BeginEdit(); chain.Clear();
         if (n is "Cut" or "Delete")
         {
             RemoveElements(model, selected);

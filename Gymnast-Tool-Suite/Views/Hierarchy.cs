@@ -24,6 +24,7 @@ public partial class MainView
 
     void SelectSourceRows(Model m, Part target, List<Part> rows, KeyModifiers modifiers)
     {
+        var before = CaptureSelection();
         var range = RowRange(rows, target, modifiers);
         if (model != m || !modifiers.HasFlag(KeyModifiers.Control)) selectedSources.Clear();
         if (range.Count == 1 && !modifiers.HasFlag(KeyModifiers.Shift) && selectedSources.Contains(target))
@@ -33,6 +34,7 @@ public partial class MainView
         selected.Clear(); chain.Clear(); joint = null; modelSelected = false;
         model = m;
         part = selectedSources.Contains(target) ? target : selectedSources.LastOrDefault() ?? target;
+        RememberSelection(before);
         RefreshPanels(false);
     }
     readonly Dictionary<object, (Button row, IBrush normal)> visibleRows = [];
@@ -245,6 +247,7 @@ public partial class MainView
                     KeyModifiers sectionModifiers = default;
                     void SelectSection()
                     {
+                        var before = CaptureSelection();
                         var range = RowRange(sectionRows, key, sectionModifiers);
                         var items = range.SelectMany(k => sectionItems[k]).ToArray();
                         bool ctrl = sectionModifiers.HasFlag(KeyModifiers.Control);
@@ -258,6 +261,7 @@ public partial class MainView
                         else selectedSections.UnionWith(range);
                         revealed = items.LastOrDefault() ?? selected.LastOrDefault();
                         SelectGroup(m, items, ctrl, sections: true);
+                        RememberSelection(before);
                     }
                     var section = Row(2, group.Key, group.Count().ToString(), SelectSection,
                         group.All(selected.Contains), group, !open, _ => { SetCollapsed(key, open); Hierarchy(false); },

@@ -67,8 +67,7 @@ public partial class MainView
                     case "Next": Stop(); Seek(scene.Frame + 1); timeline.Follow(); break;
                     case "Undo":
                     case "Redo":
-                        Stop(); var stack = n == "Undo" ? undo : redo;
-                        if (stack.Count > 0) { (stack == undo ? redo : undo).Push(scene.Save()); Restore(SceneData.Read(stack.Pop())); }
+                        NavigateHistory(n == "Undo");
                         break;
                     case "GitHub":
                         if (await Dialog("GitHub", $"Open the Gymnast Tool Suite GitHub page in your browser?\n\n{link}", "Open"))
@@ -83,6 +82,7 @@ public partial class MainView
                         Stop();
                         var settings = new PreferencesWindow(scene.Fps, sun, cameras[0].Renderer);
                         var original = sun;
+                        settings.Sphere.RequestFrame = RequestFrame;
                         settings.Preview = value => { sun = value; UpdateFrame(); };
                         bool applied = await settings.ShowDialog<bool>(Owner);
                         sun = applied ? settings.Direction : original;
@@ -137,7 +137,7 @@ public partial class MainView
             if (!await ResolveImportNames(Owner, m, p)) return;
             var test = new Model { Parts = empty ? [] : [.. m.Parts] }; test.Merge(p); test.Positions();
             Record(); if (empty) m.Parts.Clear(); m.Merge(p); if (!scene.Models.Contains(m)) scene.Models.Add(m);
-            visibleRows.Clear(); ClearTrails(); m.Apply(); foreach (var camera in cameras) camera.ResetGhosts(); Activate(m, p); Fit();
+            visibleRows.Clear(); ClearTrails(); m.Apply(); foreach (var camera in cameras) camera.ResetGhosts(); SetActive(m, p); Fit();
         }
         else if (n == "Animation…")
         {

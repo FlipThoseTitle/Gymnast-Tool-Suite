@@ -33,11 +33,20 @@ public sealed class ShadowSphere : Control
     IPointer? drag;
     SunDirection direction;
     internal Action<SunDirection>? Changed;
+    internal Action<Control>? RequestFrame;
+    bool dirty;
     internal void Set(SunDirection value)
     {
         direction = value;
+        dirty = true;
+        if (RequestFrame != null) RequestFrame(this);
+        else InvalidateVisual();
+    }
+
+    void UpdateImage()
+    {
         image ??= new(new PixelSize(Size, Size), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
-        var light = value.Light;
+        var light = direction.Light;
         using var buffer = image.Lock();
         for (int row = 0; row < Size; row++)
         {
@@ -53,11 +62,12 @@ public sealed class ShadowSphere : Control
             }
             Marshal.Copy(pixels, row * Size, buffer.Address + row * buffer.RowBytes, Size);
         }
-        InvalidateVisual();
+        dirty = false;
     }
 
     public override void Render(DrawingContext context)
     {
+        if (dirty) UpdateImage();
         if (image == null) return;
         double r = Bounds.Width / 2;
         context.DrawImage(image, new Rect(Bounds.Size));
