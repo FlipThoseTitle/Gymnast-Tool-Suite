@@ -6,7 +6,28 @@ namespace Gymnast_Tool_Suite.Views;
 internal partial class Viewport
 {
     Point down, last;
-    const double BallRadius = 54;
+    const double BallRadius = 65, OuterRadius = 86;
+    readonly record struct MarginHandle(Element Capsule, string Key, Point Point, V Start, V End, float Value);
+    MarginHandle? grabbedMargin;
+    Element? resizing;
+    float radius1, radius2;
+
+    IEnumerable<MarginHandle> MarginHandles()
+    {
+        if (ui.selected.Count != 1 || ui.selected.First() is not { Type: "Capsule" } cap || cap.F("Visible", 1) == 0 ||
+            !ui.RenderIndex(ui.model).TryGetValue(cap["Edge"], out var edge)) yield break;
+        var positions = ui.Positions(ui.model);
+        if (!positions.TryGetValue(edge["End1"], out var a) || !positions.TryGetValue(edge["End2"], out var b)) yield break;
+        yield return new(cap, "Margin1", P(V.Lerp(a, b, cap.F("Margin1"))), a, b, cap.F("Margin1"));
+        yield return new(cap, "Margin2", P(V.Lerp(b, a, cap.F("Margin2"))), b, a, cap.F("Margin2"));
+    }
+
+    float ProjectDrag(Point origin, Point target)
+    {
+        Vector line = target - origin, motion = mouse - down;
+        return (float)((motion.X * line.X + motion.Y * line.Y) / Max(.001, line.Length * line.Length));
+    }
+
     bool drag, recorded, trackball, hoverBall;
     Quaternion freeRotation;
     Quaternion RollBall(Vector motion)
@@ -61,7 +82,7 @@ internal partial class Viewport
             double distance = Distance(p, h.start, h.end);
             if (distance < best) { direction = h.axis; best = distance; }
         }
-        return (direction, direction == default && ui.tool == "Rotate" && (radius <= BallRadius || Abs(radius - 71) < 4));
+        return (direction, direction == default && ui.tool == "Rotate" && (radius <= BallRadius || Abs(radius - OuterRadius) < 4));
     }
     HashSet<Element> moving = [];
     Dictionary<Element, V> initial = [];
@@ -73,7 +94,7 @@ internal partial class Viewport
     }
     (Model?, Element?) Hit(Point p)
     {
-        if (Show("Center of Mass") && (Creating || ui.filter is "Free selection" or "Nodes only"))
+        if (ui.tool != "Capsule tool" && Show("Center of Mass") && (Creating || ui.filter is "Free selection" or "Nodes only"))
             foreach (var target in massTargets.AsEnumerable().Reverse())
                 if ((!Creating || target.model == ui.model) && ((Vector)(p - target.point)).Length <= 10)
                     return (target.model, target.item);
@@ -147,11 +168,13 @@ internal partial class Viewport
         }
         CameraMoved();
     }
+    string? lastClickTool;
     Action? pendingSelection;
     void SelectNested(Model m, Element x)
     {
         if (x.Type == "CenterOfMass") { ui.SelectChildren(m, x); return; }
         var before = ui.CaptureSelection();
+        ui.selectedSources.Clear(); ui.modelSelected = false; ui.part = m.Parts.First(p => p.Items.Contains(x));
         ui.selectedSections.Clear(); ui.selected.Clear(); ui.selected.Add(x); ui.joint = x; var map = m.Index();
         bool more;
         do
@@ -187,21 +210,42 @@ internal partial class Viewport
             ui.RequestFrame(this); return;
         }
         trackball = false; recorded = false; drag = false; axis = default; moving.Clear();
-        bool doubleClick = buttons.IsLeftButtonPressed && e.ClickCount == 2;
-        if (doubleClick && !Creating && Show("Center of Mass") && ui.filter is "Free selection" or "Nodes only")
+        bool doubleClick = buttons.IsLeftButtonPressed && e.ClickCount == 2 && lastClickTool == ui.tool;
+        lastClickTool = ui.tool;
+        if (doubleClick && ui.tool != "Capsule tool" && Show("Center of Mass") && ui.filter is "Free selection" or "Nodes only")
         {
             foreach (var (owner, item, point) in massTargets)
                 if (((Vector)(point - down)).Length <= 10) { pendingSelection = () => ui.SelectChildren(owner, item); break; }
             foreach (var (owner, point) in computedTargets)
                 if (((Vector)(point - down)).Length <= 10) { pendingSelection ??= () => ui.SelectChildren(owner, null); break; }
         }
+        grabbedMargin = null; resizing = null;
+        if (doubleClick)
+        {
+            if (pendingSelection == null && Hit(down) is ({ } owner, { Point: true } node))
+                pendingSelection = () =>
+                {
+                    if (Creating) ui.Run("Select");
+                    if (ui.model != owner) ui.Activate(owner, owner.Parts.First(p => p.Items.Contains(node)), node);
+                    SelectNested(owner, node);
+                };
+            if (pendingSelection != null) { e.Pointer.Capture(this); return; }
+        }
+        if (!Creating && !shortcut)
+            foreach (var margin in MarginHandles())
+                if (((Vector)(margin.Point - down)).Length <= 7)
+                {
+                    grabbedMargin = margin; initial = []; drag = true;
+                    e.Pointer.Capture(this); return;
+                }
         var handle = Handle(down);
         bool transform = shortcut || handle.free || handle.direction != default;
         if (!shortcut) axis = handle.direction;
         var (m, x) = transform ? (null, null) : Hit(down);
         if (Creating)
         {
-            ui.Record(); ui.selectedSections.Clear(); ui.selectedSources.Clear(); ui.modelSelected = false; Place(x, mouse, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            if (ui.tool == "Triangle tool" && x is not { Point: true }) return;
+            ui.Record(); ui.selectedSections.Clear(); ui.selectedSources.Clear(); ui.modelSelected = false; Place(x, mouse);
             if (ui.tool is "Edge" or "Muscle" or "Capsule tool" && ui.chain.Count > 0) { drag = true; e.Pointer.Capture(this); }
             ui.Refresh(); return;
         }
@@ -209,20 +253,24 @@ internal partial class Viewport
         if (!transform && x != null && m != null)
         {
             if (!ui.selected.Contains(x) || shift) ui.Activate(m, m.Parts.First(p => p.Items.Contains(x)), x, shift);
-            if (doubleClick && x.Point)
-                pendingSelection ??= () => SelectNested(m, x);
             // Select drags the hit element or its existing group without a gizmo.
             // Shift-click only changes membership, even with slight pointer motion.
-            if (ui.tool != "Select" || shift) return;
+            if (shift || ui.tool != "Select" && !(ui.tool == "Move" && x.Point)) return;
         }
         else if (!transform)
         {
             boxing = true; extendBox = shift; e.Pointer.Capture(this); return;
         }
+        if (ui.tool == "Scale" && ui.selected.Count == 1 && ui.selected.First() is { Type: "Capsule" } cap)
+        {
+            resizing = cap;
+            radius1 = cap.F("Radius1", 3);
+            radius2 = cap.F("Radius2", radius1);
+        }
         moving = ui.model.Vertices(ui.selected);
         if (moving.Count == 0 || ui.tool is not ("Move" or "Select") && moving.Count < 2) return;
         // Anchor free translation at the grabbed node's depth in perspective.
-        pivot = ui.tool == "Select" && x is { Point: true } ? x.Position : ui.Pivot(moving);
+        pivot = ui.tool is "Move" or "Select" && x is { Point: true } ? x.Position : ui.Pivot(moving);
         trackball = ui.tool == "Rotate" && axis == default && (shortcut || ((Vector)(down - P(pivot))).Length <= BallRadius);
         freeRotation = Quaternion.Identity;
         initial = ui.model.Items.Where(z => z.Point).ToDictionary(z => z, z => z.Position);
@@ -255,14 +303,36 @@ internal partial class Viewport
             }
             return;
         }
-        if (moving.Count == 0 || !recorded && ((Vector)(mouse - down)).Length < (ui.tool == "Select" ? 3 : 2)) return;
+        if ((grabbedMargin == null && moving.Count == 0) || !recorded && ((Vector)(mouse - down)).Length < (ui.tool == "Select" ? 3 : 2)) return;
         pendingSelection = null;
         if (!recorded) { ui.Record(); recorded = true; }
+        if (grabbedMargin is { } margin)
+        {
+            float delta = ProjectDrag(P(margin.Start), P(margin.End));
+            // A screen-space fraction is nonlinear along a perspective edge.
+            float s = Scale(margin.Start), t = Scale(margin.End);
+            float u = margin.Value * Scale(V.Lerp(margin.Start, margin.End, margin.Value)) / t + delta;
+            float denominator = (1 - u) * s + u * t;
+            if (denominator > .001f * Math.Min(s, t))
+                margin.Capsule.Set(margin.Key, u * t / denominator);
+            ui.Draw(); return;
+        }
         foreach (var (x, v) in initial) if (x.Position != v) x.Position = v;
         V shift = World(mouse, pivot) - World(down, pivot);
         if (axis != default) shift = axis * V.Dot(axis, shift) / Max(.04f, 1 - MathF.Pow(V.Dot(axis, Forward), 2));
         var start = down - P(pivot); var end = mouse - P(pivot);
         float amount = (float)(mouse.X - down.X - mouse.Y + down.Y) * .012f;
+        if (ui.tool == "Scale")
+        {
+            if (axis != default) amount = ProjectDrag(P(pivot), P(pivot + axis * 65 / Scale(pivot)));
+            if (resizing != null)
+            {
+                float factor = MathF.Exp(Clamp(amount, -6, 6));
+                resizing.Set("Radius1", radius1 * factor);
+                resizing.Set("Radius2", radius2 * factor);
+                ui.Draw(); return;
+            }
+        }
         if (ui.tool == "Rotate" && (axis == default || Abs(V.Dot(axis, Forward)) > .15f) && start.X * start.X + start.Y * start.Y > 64)
         {
             amount = (float)Atan2(start.Y * end.X - start.X * end.Y, start.X * end.X + start.Y * end.Y);
@@ -276,7 +346,7 @@ internal partial class Viewport
             "Scale" => p + (axis == default ? p - pivot : V.Dot(p - pivot, axis) * axis) * (MathF.Exp(Clamp(amount, -6, 6)) - 1),
             _ => p + shift
         };
-        ui.model.Transform(moving, Change, e.KeyModifiers.HasFlag(KeyModifiers.Control), ui.tool == "Rotate" ? ui.joint : null); ui.Draw();
+        ui.model.Transform(moving, Change, ui.tool != "Rotate" || e.KeyModifiers.HasFlag(KeyModifiers.Control), ui.tool == "Rotate" ? ui.joint : null); ui.Draw();
     }
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
@@ -321,7 +391,7 @@ internal partial class Viewport
         if (changed) ui.Refresh(); else ui.Draw();
     }
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) { pendingSelection = null; right = boxing = drag = false; }
-    void Place(Element? hit, Point p, bool redirect = false)
+    void Place(Element? hit, Point p)
     {
         var list = ui.part.Items; var chain = ui.chain; var names = ui.model.Index().Keys.ToHashSet();
         Element Add(string type, V pos = default, string? name = null)
@@ -330,8 +400,8 @@ internal partial class Viewport
         }
         void Cap(Element edge)
         {
-            if (ui.model.Items.Any(x => x.Type == "Capsule" && x["Edge"] == edge.Name)) return;
             var cap = Add("Capsule", default, "Capsule_" + edge.Name);
+            ui.selected = [cap];
             cap["Edge"] = edge.Name; cap["Radius1"] = cap["Radius2"] = "4"; cap["Margin1"] = cap["Margin2"] = "0";
         }
         void Tri(Element a, Element b, Element c)
@@ -355,22 +425,14 @@ internal partial class Viewport
             {
                 var a = chain[^2];
                 var b = chain[^1];
-                if (node == a) { (chain[^2], chain[^1]) = (b, a); return; }
-                // An existing vertex continues the strip just like a new one.
-                // Shift-click changes the active edge without creating a face.
-                if (hit != null)
-                {
-                    var namesOfFace = new HashSet<string> { a.Name, b.Name, node.Name };
-                    if (redirect || ui.model.Items.Any(t => t.Type == "Triangle" &&
-                        namesOfFace.SetEquals([t["Node1"], t["Node2"], t["Node3"]])))
-                    {
-                        chain[^1] = node;
-                        return;
-                    }
-                }
-                // Adjacent faces traverse their shared edge in opposite directions.
-                if (chain.Count % 2 == 0) Tri(a, b, node);
-                else Tri(b, a, node);
+                if (node == a) return;
+                var namesOfFace = new HashSet<string> { a.Name, b.Name, node.Name };
+                if (ui.model.Items.Any(t => t.Type == "Triangle" &&
+                    namesOfFace.SetEquals([t["Node1"], t["Node2"], t["Node3"]]))) return;
+                Tri(a, b, node);
+                ui.selected = [list[^1]];
+                ui.Run("Select");
+                return;
             }
             chain.Add(node); return;
         }

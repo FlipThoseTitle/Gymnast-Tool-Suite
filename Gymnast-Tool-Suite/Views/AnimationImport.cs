@@ -10,9 +10,11 @@ public partial class MainView
     internal (Element Node, V Position)[] PivotNodes { get; private set; } = [];
     internal Element? HoveredPivot { get; private set; }
 
-    async Task<AnimationAction> ChooseAnimationAction()
+    async Task<AnimationAction> ChooseAnimationAction(Part? extra)
     {
-        if (part.Keys.Count == 0 && interval.Count == 0) return AnimationAction.Replace;
+        string target = extra == null ? part.Name : $"{part.Name} and {extra.Name}";
+        bool empty = part.Keys.Count == 0 && (extra?.Keys.Count ?? 0) == 0;
+        if (empty && interval.Count == 0) return AnimationAction.Replace;
         Window dialog = new()
         {
             Title = "Import animation", Width = 480, SizeToContent = SizeToContent.Height,
@@ -22,7 +24,7 @@ public partial class MainView
         cancel.IsCancel = true;
         var add = Btn("Add to Selected Interval", () => dialog.Close(AnimationAction.Add));
         add.IsEnabled = interval.Count > 0;
-        var replace = Btn(part.Keys.Count == 0 ? "Import" : "Replace", () => dialog.Close(AnimationAction.Replace));
+        var replace = Btn(empty ? "Import" : "Replace", () => dialog.Close(AnimationAction.Replace));
         (add.IsEnabled ? add : replace).Classes.Add("active");
         dialog.Content = new StackPanel
         {
@@ -33,8 +35,8 @@ public partial class MainView
                 {
                     TextWrapping = TextWrapping.Wrap,
                     Text = add.IsEnabled
-                        ? $"Insert the clip at frame {interval.Min()} on {part.Name}? Overlapping keys and later keys will shift forward."
-                        : $"Replace keys on {part.Name}? Select a timeline interval before importing to insert a clip."
+                        ? $"Insert the clip at frame {interval.Min()} on {target}? Overlapping keys and later keys will shift forward."
+                        : $"Replace keys on {target}? Select a timeline interval before importing to insert a clip."
                 },
                 new StackPanel
                 {
@@ -46,40 +48,109 @@ public partial class MainView
         return await dialog.ShowDialog<AnimationAction>(Owner);
     }
 
-    async Task ImportAnimation(string path)
+    internal async Task ImportAnimation(string path)
     {
-        // Parse into a separate layer so cancellation and invalid files leave undo history intact.
-        var clip = new Part { Items = part.Items };
-        Formats.Import(clip, path);
-        var action = await ChooseAnimationAction();
-        if (action == AnimationAction.Cancel) return;
-        if (action == AnimationAction.Replace)
+        int width = Formats.AnimationNodes(path), count = part.Nodes.Count();
+        if (count == 0 || width < count)
+            throw new InvalidDataException($"The animation has {width} nodes. Select a nonempty XML with at most {width} nodes. {part.Name} has {count}.");
+        Part? extra = null;
+        if (width > count)
         {
-            Record();
-            part.Keys = clip.Keys;
-            part.Layer = true;
-            scene.End = scene.Models.SelectMany(m => m.Parts).SelectMany(p => p.Keys.Keys).Max();
-            Seek(0); Fit(); Refresh();
-            return;
+            Window dialog = new()
+            {
+                Title = "Node count mismatch", Width = 490, SizeToContent = SizeToContent.Height,
+                CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner
+            };
+            var cancel = Btn("Cancel", () => dialog.Close(0));
+            cancel.IsCancel = true;
+            var choose = Btn("Import To Model", () => dialog.Close(2));
+            choose.IsEnabled = Targets().Any();
+            dialog.Content = new StackPanel
+            {
+                Margin = new(20), Spacing = 14,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        TextWrapping = TextWrapping.Wrap,
+                        Text = $"The animation has {width} nodes. Import uses the first {count} for {part.Name} and skips {width-count}. " +
+                            (choose.IsEnabled ? "Choose Import To Model to assign the remaining nodes to another XML in the scene."
+                                              : "Load another XML into the scene to assign the remaining nodes.")
+                    },
+                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right,
+                        Children = { cancel, Btn("Import", () => dialog.Close(1)), choose } }
+                }
+            };
+            int mode = await dialog.ShowDialog<int>(Owner);
+            if (mode == 0) return;
+            if (mode == 2)
+            {
+                var (accepted, hit) = await PickPivot(0, pickSource: true);
+                if (!accepted || hit == null) return;
+                extra = Targets().First(p => p.Items.Contains(hit));
+                int total = count + extra.Nodes.Count();
+                if (total > width) throw new InvalidDataException($"{part.Name} and {extra.Name} need {total} nodes. The animation only has {width}.");
+                if (total < width && !await Dialog("Unused animation nodes",
+                    $"Use {total} nodes for {part.Name} and {extra.Name} and skip the last {width-total} nodes in each frame?", "Import")) return;
+            }
         }
 
-        int start = interval.Min();
-        var (accepted, pivot) = await PickPivot(start);
-        if (!accepted) return;
-        if (pivot != null)
+        var clip = new Part { Items = part.Items };
+        Part? other = extra == null ? null : new() { Items = extra.Items };
+        Formats.Import(clip, path, other, width);
+        var action = await ChooseAnimationAction(extra);
+        if (action == AnimationAction.Cancel) return;
+        var layers = new List<(Part Target, Part Clip)> { (part, clip) };
+        if (extra != null) layers.Add((extra, other!));
+        int start = 0, clipLength = clip.Keys.Count;
+        if (action == AnimationAction.Add)
         {
-            // A single translation retains the motion of the pivot over the clip.
-            V offset = model.Positions(start)[pivot.Name] - clip.Keys[0].Points[pivot.Name];
-            foreach (var pose in clip.Keys.Values)
-                foreach (var name in pose.Points.Keys)
-                    pose.Points[name] += offset;
+            start = interval.Min();
+            var (accepted, pivot) = await PickPivot(start);
+            if (!accepted) return;
+            if (pivot != null)
+            {
+                V offset = model.Positions(start)[pivot.Name] - clip.Keys[0].Points[pivot.Name];
+                foreach (var (_, source) in layers)
+                    foreach (var pose in source.Keys.Values)
+                        foreach (var name in pose.Points.Keys) pose.Points[name] += offset;
+            }
+            int span = clip.Keys.Count;
+            bool shift = layers.Any(l => l.Target.Keys.Keys.Any(f => f >= start && f < start + span));
+            foreach (var (target, source) in layers)
+            {
+                SortedList<int, Pose> keys = [];
+                foreach (var (frame, pose) in target.Keys) keys.Add(shift && frame >= start ? frame + span : frame, pose);
+                foreach (var (frame, pose) in source.Keys) keys.Add(start + frame, pose);
+                if (keys.Keys[^1] > 100000) throw new InvalidDataException("The inserted animation would exceed frame 100000.");
+                source.Keys = keys;
+            }
         }
-        if (!timeline.PlaceKeys(clip.Keys.Select(k => (k.Key, k.Value)).ToArray(), start, true))
-            throw new InvalidDataException("The inserted animation would exceed frame 100000.");
-        Fit();
+        var attached = layers.Where(l => l.Target.Anchor != null).Select(l => l.Target.Name).ToArray();
+        if (attached.Length > 0 && !await Dialog("Detach anchored XML",
+            $"Detach {string.Join(", ", attached)} so animation keys can control its nodes?", "Detach and import")) return;
+        Record();
+        foreach (var (target, source) in layers)
+        {
+            target.Anchor = null; target.Offsets.Clear();
+            target.Keys = source.Keys; target.Layer = true;
+        }
+        interval.Clear();
+        if (action == AnimationAction.Add) interval.UnionWith(Enumerable.Range(start, clipLength));
+        int last = scene.Models.SelectMany(m => m.Parts).SelectMany(p => p.Keys.Keys).Max();
+        scene.End = action == AnimationAction.Add ? Math.Max(scene.End, last) : last;
+        Seek(start); Fit(); Refresh(); timeline.Follow();
     }
 
-    async Task<(bool Accepted, Element? Node)> PickPivot(int start)
+    internal IEnumerable<Part> Targets() => scene.Models.SelectMany(m => m.Parts)
+        .Where(p => p != part && p.Nodes.Any() && !p.Name.EndsWith(".obj", StringComparison.OrdinalIgnoreCase)
+            && !p.Name.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase));
+
+    internal HashSet<Element> ChildSelection { get; } = [];
+    internal bool PickingSource { get; private set; }
+    internal Part? HoverSource { get; private set; }
+
+    async Task<(bool Accepted, Element? Node)> PickPivot(int start, Element? macro = null, bool pickSource = false)
     {
         var root = (Grid)Content!;
         var hint = new TextBlock
@@ -87,6 +158,10 @@ public partial class MainView
             Text = $"Select a Pivot Node for frame {start}   ·   Enter or click empty space to use file positions   ·   Esc to cancel\nRight-drag to orbit   ·   Shift + right-drag to pan   ·   Wheel or Ctrl + right-drag to zoom",
             Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap
         };
+        string ChildrenHint() => $"Choose child nodes for {macro?.Name}  ·  {ChildSelection.Count}/4  ·  Enter or empty space to finish  ·  Esc to cancel";
+        if (macro != null) hint.Text = ChildrenHint();
+        const string sourceHint = "Select another XML for the remaining nodes  ·  Esc to cancel";
+        if (pickSource) hint.Text = sourceHint;
         var overlay = new Grid
         {
             Background = Brushes.Transparent, Focusable = true, Cursor = new Cursor(StandardCursorType.Cross),
@@ -107,6 +182,11 @@ public partial class MainView
         {
             if (HoveredPivot == node) return;
             HoveredPivot = node;
+            if (pickSource)
+            {
+                HoverSource = node == null ? null : Targets().FirstOrDefault(p => p.Items.Contains(node));
+                hint.Text = HoverSource == null ? sourceHint : $"{HoverSource.Name}  ·  {HoverSource.Nodes.Count()} nodes  ·  Click to import  ·  Esc to cancel";
+            }
             foreach (var camera in cameras.Take(windows)) RequestFrame(camera);
         }
         Viewport? navigating = null;
@@ -147,7 +227,17 @@ public partial class MainView
                 pointer.Capture(overlay);
             }
             else if (buttons.IsLeftButtonPressed)
-                choice.TrySetResult((true, camera.PivotAt(e.GetPosition(camera))));
+            {
+                var node = camera.PivotAt(e.GetPosition(camera));
+                if (macro == null || node == null) choice.TrySetResult((true, node));
+                else
+                {
+                    if (!ChildSelection.Add(node)) ChildSelection.Remove(node);
+                    hint.Text = ChildrenHint();
+                    UpdateFrame();
+                    if (ChildSelection.Count == 4) choice.TrySetResult((true, null));
+                }
+            }
         };
         overlay.PointerReleased += (_, e) =>
         {
@@ -159,7 +249,9 @@ public partial class MainView
         overlay.PointerCaptureLost += (_, _) => { navigating = null; pointer = null; };
         overlay.DetachedFromVisualTree += (_, _) => choice.TrySetResult((false, null));
         var positions = Positions(model);
-        PivotNodes = part.Nodes.Select(node => (node, positions[node.Name])).ToArray();
+        PickingSource = pickSource;
+        var candidates = macro == null ? part.Nodes : model.Items.Where(n => n.Type == "Node");
+        PivotNodes = pickSource ? [] : candidates.Select(node => (node, positions[node.Name])).ToArray();
         pivotChoice = choice;
         try
         {
@@ -171,6 +263,8 @@ public partial class MainView
         finally
         {
             if (pointer?.Captured == overlay) pointer.Capture(null);
+            PickingSource = false;
+            HoverSource = null;
             pivotChoice = null;
             PivotNodes = [];
             HoveredPivot = null;
@@ -186,9 +280,14 @@ internal partial class Viewport
     // A temporary overlay keeps the user's display toggles and per-node visibility untouched.
     void DrawPivotNodes(DrawingContext c)
     {
+        if (ui.PickingSource)
+        {
+            if (ui.HoverSource is { } source) DrawSourceOverlay(c, source);
+            return;
+        }
         var outline = new Pen(Brushes.White, 1);
-        foreach (var (_, position) in ui.PivotNodes)
-            c.DrawEllipse(Brushes.Black, outline, P(position), 4, 4);
+        foreach (var (node, position) in ui.PivotNodes)
+            c.DrawEllipse(ui.ChildSelection.Contains(node) ? gold : Brushes.Black, outline, P(position), 5, 5);
         if (ui.HoveredPivot is { } hover)
         {
             var point = P(ui.PivotNodes.First(pair => pair.Node == hover).Position);
@@ -199,6 +298,7 @@ internal partial class Viewport
 
     internal Element? PivotAt(Point cursor)
     {
+        if (ui.PickingSource) return SourceAt(cursor);
         Element? hit = null;
         double best = 9, depth = double.PositiveInfinity;
         foreach (var (node, point) in ui.PivotNodes)

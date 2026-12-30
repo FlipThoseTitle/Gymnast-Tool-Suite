@@ -12,9 +12,9 @@ internal partial class Viewport : Surface
         GradientOrigin = new RelativePoint(.32, .27, RelativeUnit.Relative),
         GradientStops =
         [
-            new GradientStop(Color.FromArgb(86, 238, 238, 238), 0),
-            new GradientStop(Color.FromArgb(60, 125, 125, 125), .6),
-            new GradientStop(Color.FromArgb(98, 72, 72, 72), 1)
+            new GradientStop(Color.FromArgb(19, 238, 238, 238), 0),
+            new GradientStop(Color.FromArgb(12, 125, 125, 125), .6),
+            new GradientStop(Color.FromArgb(23, 72, 72, 72), 1)
         ]
     };
     readonly MainView ui;
@@ -37,7 +37,7 @@ internal partial class Viewport : Surface
     double H => Bounds.Height;
     Point Nav => new(30, H - 30);
     float Scale(V p) => ortho ? zoom : zoom / MathF.Max(.08f, 1 + V.Dot(p - center, Forward) * zoom / (float)Max(H * 1.45, 1));
-    Point P(V v)
+    internal Point P(V v)
     {
         var scale = Scale(v);
         return new(W / 2 + V.Dot(v - center, Right) * scale, H / 2 - V.Dot(v - center, Up) * scale);
@@ -198,7 +198,7 @@ internal partial class Viewport : Surface
     // Keep the reference axis away from parallel, including vertical links.
     V[] GizmoAxes()
     {
-        if (ui.tool != "Scale" || ui.selected.LastOrDefault() is not { } item ||
+        if (ui.tool is not ("Rotate" or "Scale") || ui.selected.Count != 1 || ui.selected.LastOrDefault() is not { } item ||
             item.Type is not ("Edge" or "Muscle" or "Capsule")) return axes;
         var index = ui.RenderIndex(ui.model);
         if (item.Type == "Capsule" && !index.TryGetValue(item["Edge"], out item)) return axes;
@@ -238,16 +238,17 @@ internal partial class Viewport : Surface
                 if (ui.tool == "Rotate")
                     c.DrawEllipse(ballBrush, new Pen(ballActive ? gold : Brushes.Gray, ballActive ? 1.6 : .8),
                         p, BallRadius, BallRadius);
-                for (int i = 0; i < 3; i++)
+                int axisCount = ui.tool == "Scale" && ui.selected.Count == 1 && ui.selected.First().Type is "Edge" or "Muscle" ? 1 : 3;
+                for (int i = 0; i < axisCount; i++)
                 {
                     bool lit = (drag ? axis : hover) == basis[i];
                     var color = lit ? gold : colors[i];
                     if (ui.tool == "Rotate")
                     {
                         var u = basis[(i + 1) % 3]; var v = basis[(i + 2) % 3];
-                        float radius = 63 / Scale(pivot);
+                        float radius = 76 / Scale(pivot);
                         var prev = P(pivot + u * radius);
-                        var pen = new Pen(color, lit ? 2 : 1.2);
+                        var pen = new Pen(color, lit ? 2.6 : 1.65);
                         for (int j = 1; j <= 72; j++)
                         {
                             float angle = MathF.Tau * j / 72;
@@ -287,10 +288,13 @@ internal partial class Viewport : Surface
                 else
                 {
                     c.DrawEllipse(ballActive ? gold : Brushes.White, new Pen(ink), p, 3, 3);
-                    c.DrawEllipse(null, new Pen(centerActive && !ballActive ? gold : ink, 1), p, 71, 71);
+                    c.DrawEllipse(null, new Pen(centerActive && !ballActive ? gold : ink, 1), p, OuterRadius, OuterRadius);
                 }
             }
         }
+        if (!Creating)
+            foreach (var margin in MarginHandles())
+                c.DrawEllipse(Brushes.White, new Pen(ink, 1.4), margin.Point, 5, 5);
         if (IsPointerOver && Creating)
         {
             if (ui.tool == "Cube")
@@ -299,6 +303,13 @@ internal partial class Viewport : Surface
                 var pen = new Pen(ink, 1.25);
                 for (int i = 0; i < 8; i++) for (int bit = 1; bit <= 4; bit <<= 1)
                     if ((i & bit) == 0) c.DrawLine(pen, P(origin + Corner(i)), P(origin + Corner(i | bit)));
+            }
+            else if (ui.tool == "Capsule tool" && Hit(mouse).Item2 is { Type: "Edge" } edge)
+            {
+                var points = ui.Positions(ui.model);
+                BeginOverlay();
+                picker.Capsule(points[edge["End1"]], points[edge["End2"]], 4, 4);
+                picker.Present(c, new Rect(Bounds.Size));
             }
             else c.DrawEllipse(Brushes.Black, null, mouse, 4, 4);
             if (ui.tool == "Triangle tool" && ui.chain.Count >= 2)
@@ -487,7 +498,7 @@ internal partial class Viewport : Surface
         gpu?.BeginResolve();
         DrawBackground(context);
         nodeDots.Clear(); fixedPoints.Clear(); markers.Clear(); massTargets.Clear(); computedTargets.Clear();
-        if (Show("Nodes") && !ui.PickingPivot)
+        if (Show("Nodes") && (!ui.PickingPivot || ui.PickingSource))
         {
             float distance = (float)(H * 1.45) / zoom;
             var forward = Forward;

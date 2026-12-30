@@ -21,7 +21,7 @@ public partial class PreferencesWindow : Window
         CancelButton.Click += (_, _) => Close(false);
         ApplyButton.Click += (_, _) =>
         {
-            if (!int.TryParse(Speed.Text, out int rate) || rate is < 1 or > 240)
+            if (!Arithmetic.Integer(Speed.Text, out int rate) || rate is < 1 or > 240)
             {
                 Error.Text = "Enter a whole frame rate from 1 to 240.";
                 Error.IsVisible = true;
@@ -41,8 +41,8 @@ public partial class PreferencesWindow : Window
 
     bool ReadLight()
     {
-        if (syncing || !double.TryParse(Shadow.Text, out var tilt) || tilt is not (>= 0 and <= 80)
-            || !double.TryParse(Heading.Text, out var heading) || heading is not (>= 0 and <= 360)) return false;
+        if (syncing || !Arithmetic.TryRead(Shadow.Text, out var tilt) || tilt is not (>= 0 and <= 80)
+            || !Arithmetic.TryRead(Heading.Text, out var heading) || heading is not (>= 0 and <= 360)) return false;
         if (Direction != new SunDirection(tilt, heading)) SetLight(new(tilt, heading), false);
         return true;
     }

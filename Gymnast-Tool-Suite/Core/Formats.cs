@@ -26,6 +26,7 @@ public static class Formats
             foreach(var x in group.Elements()){
                 var name=x.Name.LocalName;
                 Element e=new(){Name=name,A=x.Attributes().ToDictionary(a=>a.Name.LocalName,a=>a.Value)};
+                e.RemoveObsoleteAttributes();
                 if(e.F("Mass")<0)throw new InvalidDataException("Negative mass · "+name);
                 part.Items.Add(e);
             }
@@ -35,28 +36,57 @@ public static class Formats
     public static void Xml(IEnumerable<Part> parts,string path){
         var root=new XElement("Scene");
         foreach(var name in Sections)root.Add(new XElement(name,parts.SelectMany(p=>p.Items).Where(e=>e.Section==name)
-            .Select(e=>new XElement(e.Name,e.A.Select(a=>new XAttribute(a.Key,a.Value))))));
+            .Select(e=>new XElement(e.Name,e.A.Where(a=>!Element.ObsoleteAttribute(a.Key)).Select(a=>new XAttribute(a.Key,a.Value))))));
         foreach(var extra in parts.SelectMany(p=>p.Extra))root.Add(XElement.Parse(extra));
         root.Save(path);
     }
-    public static void Import(Part part,string file){
-        using var stream=File.OpenRead(file);using var reader=new BinaryReader(stream);
-        var nodes=part.Nodes.ToArray();
-        int count=reader.ReadInt32();
-        if(count<=0||nodes.Length==0||4L+count*(5L+12L*nodes.Length)!=stream.Length)
-            throw new InvalidDataException($"Animation size does not match {nodes.Length} nodes. Select the source XML layer.");
-        SortedList<int,Pose> keys=[];
-        for(int i=0;i<count;i++){
-            Pose pose=new(){Flag=reader.ReadByte()};
-            if(reader.ReadInt32()!=nodes.Length)throw new InvalidDataException("Node count mismatch at frame "+i);
-            foreach(var node in nodes){
-                V p=new(reader.ReadSingle(),reader.ReadSingle(),reader.ReadSingle());
-                if(!float.IsFinite(p.X)||!float.IsFinite(p.Y)||!float.IsFinite(p.Z))throw new InvalidDataException("Invalid coordinate.");
-                pose.Points.Add(node.Name,p);
+    static (int Frames, int Nodes) Header(BinaryReader reader)
+    {
+        int frames = reader.ReadInt32();
+        reader.ReadByte();
+        int nodes = reader.ReadInt32();
+        if (frames is < 1 or > 100001 || nodes <= 0 ||
+            4L + frames * (5L + 12L * nodes) != reader.BaseStream.Length)
+            throw new InvalidDataException("Invalid animation size or frame count.");
+        reader.BaseStream.Position = 4;
+        return (frames, nodes);
+    }
+
+    public static int AnimationNodes(string file)
+    {
+        using var reader = new BinaryReader(File.OpenRead(file));
+        return Header(reader).Nodes;
+    }
+
+    public static void Import(Part part, string file, Part? extra = null, int? expected = null)
+    {
+        using var reader = new BinaryReader(File.OpenRead(file));
+        var (frames, width) = Header(reader);
+        var first = part.Nodes.ToArray();
+        var second = extra?.Nodes.ToArray() ?? [];
+        if (expected != null && width != expected || first.Length == 0 ||
+            width < first.Length + second.Length || extra == part)
+            throw new InvalidDataException("Animation does not contain the required nodes.");
+        SortedList<int, Pose> primary = new(frames), secondary = new();
+        for (int i = 0; i < frames; i++)
+        {
+            Pose pose = new() { Flag = reader.ReadByte() };
+            Pose? other = extra == null ? null : new() { Flag = pose.Flag };
+            if (reader.ReadInt32() != width) throw new InvalidDataException("Node count mismatch at frame " + i);
+            for (int j = 0; j < width; j++)
+            {
+                V point = new(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                if (!float.IsFinite(point.X) || !float.IsFinite(point.Y) || !float.IsFinite(point.Z))
+                    throw new InvalidDataException("Invalid coordinate at frame " + i);
+                if (j < first.Length) pose.Points.Add(first[j].Name, point);
+                else if (j - first.Length < second.Length) other!.Points.Add(second[j - first.Length].Name, point);
             }
-            keys.Add(i,pose);
+            primary.Add(i, pose);
+            if (other != null) secondary.Add(i, other);
         }
-        part.Keys=keys;part.Layer=true;
+        part.Keys = primary;
+        part.Layer = true;
+        if (extra != null) { extra.Keys = secondary; extra.Layer = true; }
     }
     public static void Export(Model model,Part part,string path){
         var nodes=part.Nodes.ToArray();

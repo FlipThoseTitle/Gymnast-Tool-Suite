@@ -60,8 +60,16 @@ internal sealed class DepthSurface : IDisposable
         offsetX += w * .5f - x - .5f; offsetY += h * .5f - y - .5f;
         focal = h * 1.45f; distance = focal / scale;
     }
+    int maskTint;
+    public void BeginBlueOverlay(int opacity)
+    {
+        BeginMask(opacity);
+        // Premultiplied blue for a single coverage pass over the whole mesh.
+        maskTint = (opacity * 115 / 255 << 8) | opacity;
+    }
     public void BeginMask(int opacity, V? slope = null, bool capture = false)
     {
+        maskTint = 0;
         Gpu?.Mask(opacity);
         remember = capture && Gpu == null;
         if (remember) { Array.Fill(rowStart, width); Array.Fill(rowEnd, -1); }
@@ -193,7 +201,7 @@ internal sealed class DepthSurface : IDisposable
                 if (x > rowEnd[y]) rowEnd[y] = x;
             }
             int old = (int)((uint)pixels[index] >> 24);
-            pixels[index] = (alpha + (old * (255 - alpha) + 127) / 255) << 24;
+            pixels[index] = ((alpha + (old * (255 - alpha) + 127) / 255) << 24) | maskTint;
         }
         else if (owners[index] < firstId || z > depth[index])
         {

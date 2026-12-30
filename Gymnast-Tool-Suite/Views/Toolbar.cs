@@ -144,7 +144,7 @@ public partial class MainView
             int count = Array.IndexOf(skins, n) + 1;
             if (count > 0) { for (int j = 0; j < count; j++) Dot(11 + (j - (count - 1) * .5) * 5, 11, count == 3 && j != 1 ? .3 : count == 3 ? 1 : (j + 1d) / count, true); }
             var b = Btn("", () => Run(n)); b.Content = new Viewbox { Width = 17, Height = 17, Child = icon }; b.Padding = new(3);
-            ToolTip.SetTip(b, n == "Triangle tool" ? "Triangle\nClick nodes to continue. Shift-click a node to redirect. Enter or Esc to finish." : n.Replace(" tool", "")); buttons[n] = b; Tools.Children.Add(b); i++;
+            ToolTip.SetTip(b, n == "Triangle tool" ? "Triangle\nChoose three nodes to create one face." : n == "Capsule tool" ? "Capsule\nHover an edge to preview and click to place. You can reuse an edge." : n.Replace(" tool", "")); buttons[n] = b; Tools.Children.Add(b); i++;
         }
     }
 }

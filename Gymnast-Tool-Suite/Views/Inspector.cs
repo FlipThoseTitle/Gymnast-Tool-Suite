@@ -36,13 +36,11 @@ public partial class MainView
         "Mass" => "Node mass in kilograms. Mass cannot be negative.",
         "Rank" => "Double-click a node to select connected nodes of increasing rank.",
         "Fixed" => "Locks this point in place. A fixed edge locks both endpoints.",
-        "PinFixed" => "Preserved in XML. Its game behavior is unknown. Use Fixed to lock a point here.",
         "Visible" => "Show this element in the viewport. Press H to hide or show the selection.",
         "Collisible" => "Marks the element for collision handling in the game.",
-        "Passive" => "Preserved in XML. Its game behavior is unknown.",
         "Cloth" => "Marks a node for the game's cloth physics.",
         "Attenuation" => "The game reads this value. Its exact effect is unconfirmed.",
-        "Length" => "Rest length in centimeters. Hold Ctrl while moving to bypass edge constraints.",
+        "Length" => "Rest length in centimeters.",
         "Tension" or "MinLength" or "MaxLength" => "Muscle parameter saved in XML. Its effect in the game is unconfirmed.",
         "NodesCount" => "Number of child nodes referenced by this element.",
         "End1" or "End2" => "Name of the node at this end of the connection.",
@@ -163,7 +161,7 @@ public partial class MainView
             bool numeric = set != null && !Element.Reference(key) && key is not ("Name" or "Model" or "Source") &&
                 double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
             if (modelSelected && key == "Nodes") help = "All points in this model, including derived nodes.";
-            string hint = help + (set == null ? "\nRead only." : numeric ? "\nDrag the label horizontally. Hold Shift for fine adjustment." : "");
+            string hint = help + (set == null ? "\nRead only." : numeric ? "\nEnter arithmetic such as 500 + 5, or drag the label horizontally. Hold Shift for fine adjustment." : "");
             ToolTip.SetTip(label, hint);
             ToolTip.SetTip(editor, help + "\n" + text);
             Grid.SetColumn(editor, 1);
@@ -202,7 +200,15 @@ public partial class MainView
                 var old = scene.Save();
                 try
                 {
-                    set(editor.Text?.Trim() ?? "");
+                    var input = editor.Text?.Trim() ?? "";
+                    if (numeric)
+                    {
+                        if (!Arithmetic.TryRead(input, out var result) ||
+                            key is "Rank" or "NodesCount" or "SubNodesCount" && result != Math.Truncate(result))
+                            throw new InvalidDataException("Enter a valid number or arithmetic expression.");
+                        editor.Text = input = result.ToString("R", CultureInfo.InvariantCulture);
+                    }
+                    set(input);
                     owner.Apply();
                     text = editor.Text ?? "";
                     Commit(old);
@@ -310,8 +316,39 @@ public partial class MainView
 
         var x = current;
         Field("Name", x.Name, s => owner.Rename(x, s));
-        string[] flags = ["Fixed", "PinFixed", "Visible", "Collisible", "Passive", "Cloth"];
-        bool derived = x.Type == "MacroNode" || source.Anchor != null;
+        if (x.Type is "Node" or "MacroNode")
+        {
+            var types = new ComboBox { ItemsSource = new[] { "Node", "MacroNode" }, SelectedItem = x.Type,
+                HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = source.Anchor == null && !owner.Parts.Any(p => p.Anchor == x.Name) };
+            var row = new Grid { ColumnDefinitions = new("108,*") };
+            row.Children.Add(new TextBlock { Text = "Type", Margin = new(5, 0), VerticalAlignment = VerticalAlignment.Center });
+            Grid.SetColumn(types, 1);
+            row.Children.Add(types);
+            Fields.Children.Add(row);
+            types.SelectionChanged += (_, _) =>
+            {
+                if (types.SelectedItem is not string type || x.Type == type) return;
+                Stop(); Record();
+                x["Type"] = type;
+                x.SetChildren([]);
+                Refresh();
+            };
+            if (x.Type == "MacroNode") Fields.Children.Add(Btn("Set up child nodes…", async () =>
+            {
+                Stop();
+                ChildSelection.Clear();
+                var (accepted, _) = await PickPivot(0, x);
+                if (accepted && ChildSelection.Count > 0)
+                {
+                    Record();
+                    x.SetChildren(ChildSelection.ToArray());
+                    Refresh();
+                }
+                ChildSelection.Clear();
+            }));
+        }
+        string[] flags = ["Fixed", "Visible", "Collisible", "Cloth"];
+        bool derived = source.Anchor != null;
         bool locked = derived || x.F("Fixed") != 0 || owner.Items.Any(edge => edge.Type == "Edge" && edge.F("Fixed") != 0 && (edge["End1"] == x.Name || edge["End2"] == x.Name));
         string Group(string k) => k switch
         {
@@ -320,7 +357,7 @@ public partial class MainView
             "End1" or "End2" or "Node1" or "Node2" or "Node3" or "Edge" => "Connections",
             _ => "Properties"
         };
-        var keys = x.A.Keys.Where(k => k is not ("Type" or "Mass") && !(flags.Contains(k) && x[k] is "0" or "1")).ToList();
+        var keys = x.A.Keys.Where(k => k is not ("Type" or "Mass") && !Element.ObsoleteAttribute(k) && !(flags.Contains(k) && x[k] is "0" or "1")).ToList();
         if (masses.Count != 0) keys.Add("Mass");
         foreach (var section in keys.GroupBy(Group).OrderBy(group => group.Key.StartsWith("Position") ? 0 : group.Key == "Physics" ? 1 : 2))
         {
@@ -341,7 +378,7 @@ public partial class MainView
                 var value = x[k];
                 bool axis = k is "X" or "Y" or "Z";
                 string title = k is "Length" or "MinLength" or "MaxLength" or "Radius1" or "Radius2" ? k + " (cm)" : k;
-                Field(k, value, axis && locked ? null : s =>
+                Field(k, value, axis && locked || x.Type == "MacroNode" && (k == "NodesCount" || k.StartsWith("ChildNode")) ? null : s =>
                 {
                     if (Element.Reference(k))
                     {
@@ -355,7 +392,7 @@ public partial class MainView
                         {
                             var p = x.Position;
                             p["XYZ".IndexOf(k)] = f;
-                            owner.Transform([x], _ => p, false);
+                            owner.Transform([x], _ => p, true);
                             return;
                         }
                     }
@@ -431,17 +468,19 @@ public partial class MainView
         {
             var nodes = selected.Where(x => x.Type == "Node").ToArray();
             if (nodes.Length == 0) throw new InvalidDataException("Select one or more regular nodes first.");
+            if (n == "Create MacroNode" && nodes.Length > 4) throw new InvalidDataException("Select up to four nodes.");
             BeginEdit(); var type = n == "Create MacroNode" ? "MacroNode" : "CenterOfMass";
             var taken = model.Index().Keys.ToHashSet();
             var name = type == "CenterOfMass" && !taken.Contains("COM") ? "COM" : Model.Unique(taken, type + "-");
             var mass = nodes.Sum(x => x.F("Mass", 1));
             var pos = nodes.Aggregate(V.Zero, (v, x) => v + x.Position * (mass > 0 && type == "CenterOfMass" ? x.F("Mass", 1) / mass : 1f / nodes.Length));
             var point = Element.Create(name, "Node", pos); point["Type"] = type; point.Set("NodesCount", nodes.Length);
-            if (type == "CenterOfMass") { point.Set("Mass", mass); show.Add("Center of Mass"); }
-            for (int i = 1; i <= nodes.Length; i++)
+            if (type == "MacroNode") point.SetChildren(nodes);
+            else
             {
-                point["ChildNode" + i] = nodes[i - 1].Name;
-                if (type == "MacroNode") point.Set("LCC" + i, 1f / nodes.Length);
+                point.Set("Mass", mass);
+                show.Add("Center of Mass");
+                for (int i = 1; i <= nodes.Length; i++) point["ChildNode" + i] = nodes[i - 1].Name;
             }
             part.Items.Add(point); selected = [point]; model.Apply(); Refresh(); return;
         }

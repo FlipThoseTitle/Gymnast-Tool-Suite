@@ -9,6 +9,7 @@
         <PackageVersion Include="Avalonia" Version="12.1.4" />
         <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.1.4" />
         <PackageVersion Include="Avalonia.Fonts.Inter" Version="12.1.4" />
+        <PackageVersion Include="Avalonia.Headless" Version="12.1.4" />
         <PackageVersion Include="Avalonia.Desktop" Version="12.1.4" />
         <PackageVersion Include="Avalonia.iOS" Version="12.1.4" />
         <PackageVersion Include="Avalonia.Browser" Version="12.1.4" />

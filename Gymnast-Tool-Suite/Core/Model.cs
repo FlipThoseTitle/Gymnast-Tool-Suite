@@ -22,7 +22,27 @@ public class Element
     public float F(string key, float fallback = 0) => float.TryParse(this[key], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && float.IsFinite(v) ? v : fallback;
     public void Set(string k, float v) => this[k] = v.ToString("R", CultureInfo.InvariantCulture);
     [JsonIgnore] public V Position { get => new(F("X"), F("Y"), F("Z")); set { Set("X", value.X); Set("Y", value.Y); Set("Z", value.Z); } }
+    public static bool ObsoleteAttribute(string name) => name is "MC" or "PinFixed" or "Passive";
+    public void RemoveObsoleteAttributes()
+    {
+        foreach (var key in A.Keys.Where(ObsoleteAttribute).ToArray()) A.Remove(key);
+    }
     public static bool Reference(string k) => k is "Edge" or "Node" or "End1" or "End2" or "Node1" or "Node2" or "Node3" || k.StartsWith("ChildNode") || k.StartsWith("SubNode") && k != "SubNodesCount";
+    public void SetChildren(Element[] children)
+    {
+        if (children.Length > 4 || children.Distinct().Count() != children.Length ||
+            children.Any(n => n == this || n.Type != "Node")) throw new InvalidDataException("Choose up to four different nodes.");
+        foreach (var key in A.Keys.Where(k => k == "NodesCount" || k.StartsWith("ChildNode") || k.StartsWith("LCC")).ToArray())
+            A.Remove(key);
+        if (Type != "MacroNode") return;
+        Set("NodesCount", children.Length);
+        for (int i = 0; i < children.Length; i++)
+        {
+            this["ChildNode" + (i + 1)] = children[i].Name;
+            Set("LCC" + (i + 1), 1f / children.Length);
+        }
+    }
+
     public void Remap(Dictionary<string, string> map)
     {
         foreach (var key in A.Keys.Where(Reference).ToArray()) if (map.TryGetValue(this[key], out var n)) this[key] = n;
@@ -32,7 +52,7 @@ public class Element
         var e = new Element { Name = name, ["Type"] = type };
         if (type == "Node")
         {
-            e.Position = pos; e["Mass"] = "0.1"; e["Fixed"] = e["PinFixed"] = e["Passive"] = e["Cloth"] = e["Rank"] = "0";
+            e.Position = pos; e["Mass"] = "0.1"; e["Fixed"] = e["Cloth"] = e["Rank"] = "0";
             e["Visible"] = e["Collisible"] = "1";
         }
         return e;
@@ -134,27 +154,42 @@ public class Model
         {
             foreach (var (key, offset) in p.Offsets) if (d.ContainsKey(key)) d[key] = anchor + offset;
         }
-        var macros = Items.Where(e => e.Type == "MacroNode").ToDictionary(e => e.Name);
-        HashSet<string> visiting = [];
-        V Evaluate(string n)
+        if (Items.Any(n => n.Type == "MacroNode"))
         {
-            if (!macros.TryGetValue(n, out var e)) return d[n];
-            if (visiting.Count > 512) throw new InvalidDataException("MacroNode chain too deep.");
-            if (!visiting.Add(n)) throw new InvalidDataException("Circular MacroNode references at " + n);
-            V sum = default;
-            int count = (int)e.F("NodesCount");
-            for (int i = 1; i <= count; i++)
-            {
-                string child = e["ChildNode" + i];
-                if (!d.ContainsKey(child)) { sum = d[n]; break; }
-                sum += Evaluate(child) * e.F("LCC" + i);
-            }
-            visiting.Remove(n); macros.Remove(n);
-            return count > 0 ? d[n] = sum : d[n];
+            var keyed = frame < 0 ? null : Parts.Where(p => p.Keys.Count > 0)
+                .SelectMany(p => p.Nodes).Where(n => n.Type == "MacroNode").ToHashSet();
+            FollowChildren(d, keyed);
         }
-        foreach (var n in macros.Keys.ToArray()) Evaluate(n);
         return d;
     }
+
+    // Use child displacement so a macro keeps its placement even with one
+    // child. An explicit drag or animation key takes priority for that point.
+    void FollowChildren(Dictionary<string, V> positions, HashSet<Element>? explicitPoints)
+    {
+        var nodes = Items.Where(n => n.Point).ToDictionary(n => n.Name);
+        HashSet<Element> visiting = [], resolved = [];
+        V Evaluate(Element node)
+        {
+            V point = positions[node.Name];
+            if (node.Type != "MacroNode" || resolved.Contains(node)) return point;
+            if (visiting.Count > 512 || !visiting.Add(node))
+                throw new InvalidDataException("Invalid MacroNode chain at " + node.Name);
+            bool follow = explicitPoints?.Contains(node) != true && node.F("Fixed") == 0;
+            for (int i = 1; i <= node.F("NodesCount"); i++)
+            {
+                if (!nodes.TryGetValue(node["ChildNode" + i], out var child)) { point = positions[node.Name]; break; }
+                V delta = Evaluate(child) - child.Position;
+                if (follow) point += delta * node.F("LCC" + i);
+            }
+            visiting.Remove(node);
+            resolved.Add(node);
+            return positions[node.Name] = point;
+        }
+        foreach (var node in nodes.Values)
+            if (node.Type == "MacroNode") Evaluate(node);
+    }
+
     public Dictionary<string, V> Apply(int frame = -1) => Apply(frame, new());
 
     // The preview reuses its own position buffer. Public callers still receive snapshots.
@@ -192,7 +227,7 @@ public class Model
         var idx = Index();
         var edges = Items.Where(e => e.Type == "Edge" && idx.ContainsKey(e["End1"]) && idx.ContainsKey(e["End2"]))
             .Select(e => (a: idx[e["End1"]], b: idx[e["End2"]], length: e.F("Length"), locked: e.F("Fixed") != 0)).ToList();
-        var locked = Items.Where(e => e.F("Fixed") != 0 || e.Type == "MacroNode").ToHashSet();
+        var locked = Items.Where(e => e.F("Fixed") != 0).ToHashSet();
         foreach (var e in edges.Where(e => e.locked)) { locked.Add(e.a); locked.Add(e.b); }
         foreach (var part in Parts.Where(p => p.Anchor != null)) locked.UnionWith(part.Nodes);
         if (pivot != null && chosen.Contains(pivot)) locked.Add(pivot);
@@ -205,6 +240,12 @@ public class Model
             var links = edges.Where(e => pos.ContainsKey(e.a) && pos.ContainsKey(e.b) && e.a != e.b && e.length > 0)
                 .Select(e => new Constraints.Link(e.a, e.b, e.length)).ToArray();
             Constraints.Solve(pos, links, moving, locked);
+        }
+        if (pos.Keys.Any(n => n.Type == "MacroNode"))
+        {
+            var points = pos.ToDictionary(pair => pair.Key.Name, pair => pair.Value);
+            FollowChildren(points, moving);
+            foreach (var node in pos.Keys.Where(n => n.Type == "MacroNode")) pos[node] = points[node.Name];
         }
         foreach (var (e, p) in pos) if (e.Position != p) e.Position = p;
         Apply();
@@ -223,7 +264,11 @@ public class SceneData
     {
         var s = JsonSerializer.Deserialize<SceneData>(text, options) ?? throw new InvalidDataException();
         if (!text.Contains("\"Models\"") || s.Models.Count == 0 || s.End < 0 || s.Fps is < 1 or > 240) throw new InvalidDataException("Invalid GTS scene.");
-        foreach (var m in s.Models) { _ = m.Parts.First(); m.Index(); m.Positions(); }
+        foreach (var m in s.Models)
+        {
+            foreach (var item in m.Items) item.RemoveObsoleteAttributes();
+            _ = m.Parts.First(); m.Index(); m.Positions();
+        }
         return s;
     }
 }
