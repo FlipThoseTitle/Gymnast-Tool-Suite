@@ -12,6 +12,13 @@
    <Setter Property="VerticalContentAlignment" Value="Center"/>
   </Style>
   <Style Selector="Button"><Setter Property="FontSize" Value="11"/><Setter Property="Background" Value="Transparent"/><Setter Property="Padding" Value="5,1"/><Setter Property="CornerRadius" Value="0"/><Setter Property="MinHeight" Value="20"/></Style>
+  <Style Selector="Button.panelTab">
+   <Setter Property="BorderThickness" Value="1,1,1,0"/>
+   <Setter Property="Padding" Value="8,0"/>
+   <Setter Property="VerticalAlignment" Value="Stretch"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+  </Style>
   <Style Selector="Button.importAction">
    <Setter Property="HorizontalAlignment" Value="Stretch"/>
    <Setter Property="HorizontalContentAlignment" Value="Left"/>
@@ -40,17 +47,17 @@
               FontSize="13" FontWeight="Bold" LineHeight="19" Foreground="Black" Padding="2,0"/>
    <GridSplitter Grid.Column="1" Background="#EDEDED"/>
    <Grid Grid.Column="2" RowDefinitions="23,1.1*,4,23,25,*" Background="#E7E7E7">
-    <StackPanel Orientation="Horizontal" Spacing="2" Margin="1,1,0,0">
-     <Button Name="AttributeTab" Content="Attributes" Padding="10,0"/>
-     <Button Name="PhysicsTab" Content="Physics" Padding="10,0"/>
+    <StackPanel Orientation="Horizontal" Spacing="2" Margin="1,2,0,0">
+     <Button Name="AttributeTab" Classes="panelTab" Content="Attributes"/>
+     <Button Name="PhysicsTab" Classes="panelTab" Content="Physics"/>
     </StackPanel>
     <ScrollViewer Name="AttributeScroll" Grid.Row="1" Background="White" BorderBrush="#969696" BorderThickness="1"><StackPanel Name="Fields" Margin="1" Spacing="0"/></ScrollViewer>
     <ScrollViewer Name="PhysicsScroll" Grid.Row="1" Background="White" BorderBrush="#969696" BorderThickness="1" IsVisible="False">
      <StackPanel Margin="8,6" Spacing="5">
       <TextBlock Text="Simulation" FontWeight="SemiBold" Foreground="#254775"/>
-      <Button Name="LiveButton" Classes="importAction" Content="Enable real-time physics"/>
-      <Button Name="BakeButton" Classes="importAction" Content="Enable precomputed physics"/>
-      <TextBlock Name="PhysicsStatus" TextWrapping="Wrap" Foreground="#465970"/>
+      <Button Name="LiveButton" Classes="importAction" VerticalContentAlignment="Center" Content="Enable Real-Time Physics"/>
+      <Button Name="BakeButton" Classes="importAction" VerticalContentAlignment="Center" Content="Enable Calculated Physics"/>
+      <TextBlock Name="PhysicsStatus" Text="Calculating motion…" IsVisible="False" Foreground="#465970"/>
       <Grid ColumnDefinitions="*,88">
        <TextBlock Text="Gravity (cm/s²)" VerticalAlignment="Center"/>
        <TextBox Grid.Column="1" Name="GravityField" BorderThickness="1" Padding="5,1"/>
@@ -59,7 +66,6 @@
       <TextBlock Text="Animation" FontWeight="SemiBold" Foreground="#254775"/>
       <CheckBox Name="SmoothOption" Content="Smooth interpolation" MinHeight="22" ToolTip.Tip="Preview two intermediate samples per frame, up to 60 fps. Keys stay unchanged."/>
       <CheckBox Name="GroundOption" Content="Ground collision" MinHeight="22" ToolTip.Tip="Keep collidable points and blocks above Y = 0. Lift imported poses together."/>
-      <TextBlock Text="Select frames and right-click the timeline to set a ragdoll interval." Foreground="#465970" TextWrapping="Wrap"/>
      </StackPanel>
     </ScrollViewer>
     <GridSplitter Grid.Row="2" Background="#EDEDED"/>

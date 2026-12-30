@@ -237,6 +237,7 @@ internal partial class Viewport : Surface
             }
         }
         if (Show("Trajectory Path")) DrawTrails(c); else if (trailImage != null) ReleaseTrails();
+        if (Show("Angular Momentum")) DrawMomentum(c);
         if (boxing && ((Vector)(mouse - down)).Length > 3)
             c.DrawRectangle(Brush.Parse("#223A7ACF"), new Pen(Brush.Parse("#245798"), 1), Box);
         if (drag && recorded && moving.Count == 1 && ui.tool is "Move" or "Select")

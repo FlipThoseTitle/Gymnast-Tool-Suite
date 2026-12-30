@@ -13,7 +13,7 @@ public partial class MainView
     static readonly string[] filters = ["Free selection", "Nodes only", "Edges only", "Figures only"];
     internal string filter = filters[0];
     internal bool Allows(Element e) => filter == filters[0] || filter == e.Section + " only" || e.Type == "Cube" && filter == "Figures only";
-    static readonly string[] toggles = ["Nodes", "Edges", "Muscles", "Triangle", "Capsule", "-", "Center of Mass", "Trajectory Path", "Onion Skin", "Grid", "Origin Axis", "-", "Silhouette Mode", "Shadow", "-", "Show Control"];
+    static readonly string[] toggles = ["Nodes", "Edges", "Muscles", "Triangle", "Capsule", "-", "Center of Mass", "Trajectory Path", "Angular Momentum", "Onion Skin", "Grid", "Origin Axis", "-", "Silhouette Mode", "Shadow", "-", "Show Control"];
     static Control? MenuIcon(string name)
     {
         string? path = name switch
@@ -89,14 +89,14 @@ public partial class MainView
     static Border Divider() => new() { Width = 1, Height = 22, Background = Brush.Parse("#888888"), Margin = new(3, 0) };
     void Toolbar()
     {
-        string[] names = [.. modes.Take(4), "-", .. modes.Skip(4), "-", "Center of Mass", "Trajectory Path", "Grid", "Origin Axis", "Silhouette Mode", "Shadow", "-", .. layouts, "Show Control", "-", .. skins, "-", .. filters];
+        string[] names = [.. modes.Take(4), "-", .. modes.Skip(4), "-", "Center of Mass", "Trajectory Path", "Angular Momentum", "Grid", "Origin Axis", "Silhouette Mode", "Shadow", "-", .. layouts, "Show Control", "-", .. skins, "-", .. filters];
         string[] icons = [
         "M3 2L8 20 11 13 18 10Z","M11 1V21M1 11H21M7 5L11 1 15 5M7 17L11 21 15 17M5 7L1 11 5 15M17 7L21 11 17 15",
         "M18 7A8 8 0 1 0 19 14M12 7H18V1","M3 12V19H10V12Z M11 11L20 2H13M20 2V9",
         "M5 11A6 6 0 1 0 17 11A6 6 0 1 0 5 11Z",
         "M6 16L16 6","M6 16L16 6","M6 16L16 6",
         "M3 13L15 3 19 19Z","M2 6L11 1 20 6V16L11 21 2 16Z M2 6L11 11 20 6M11 11V21",
-        "M11 4V18M4 11H18","M4 19C4 0 18 0 18 19","M1 18L6 4H16L21 18Z M11 4V18M4 11H18","",
+        "M11 4V18M4 11H18","M4 19C4 0 18 0 18 19","M11 1V21 M18 7C23 9 21 15 11 16C1 17 -2 9 7 7M3 5L8 7 5 11","M1 18L6 4H16L21 18Z M11 4V18M4 11H18","",
         "M8 3.5A2.6 2.6 0 1 0 13.2 3.5A2.6 2.6 0 1 0 8 3.5Z M9 6L16 5Q18 5 20 10L18 11L16 8L14 8L14 13L20 19Q21 21 18 21L12 15L8 17L8 21H5V16L10 12L9 9L5 12L1 9L2 7L5 9Z",
         "M6 11A5 5 0 1 1 16 11A5 5 0 1 1 6 11 M11 0V4M11 18V22M0 11H4M18 11H22M3 3L6 6M16 16L19 19M3 19L6 16M16 6L19 3",
         "M1 3H21V19H1Z","M1 3H21V19H1Z M11 3V19","M1 2H21V20H1Z M11 2V20M1 11H21","M1 2H21V20H1Z M3 5H11M3 8H11M3 11H11M3 14H11","","","","","M3 2L8 20 11 13 18 10Z","M5 11A6 6 0 1 0 17 11A6 6 0 1 0 5 11Z","M6 16L16 6","M3 13L15 3 19 19Z"];
@@ -125,7 +125,7 @@ public partial class MainView
                 Stroke = n switch
                 {
                     "Muscle" => Brushes.Crimson,
-                    "Center of Mass" or "Trajectory Path" => blue,
+                    "Center of Mass" or "Trajectory Path" or "Angular Momentum" => blue,
                     _ => ink
                 },
                 StrokeThickness = n == "Muscle" ? 2.5 : triangle || n == "Silhouette Mode" ? .5 : 1.6,

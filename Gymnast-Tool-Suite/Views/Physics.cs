@@ -19,6 +19,9 @@ public partial class MainView
         {
             AttributeScroll.IsVisible = !physics;
             PhysicsScroll.IsVisible = physics;
+            var outline = Brush.Parse("#999999");
+            AttributeTab.BorderBrush = physics ? Brushes.Transparent : outline;
+            PhysicsTab.BorderBrush = physics ? outline : Brushes.Transparent;
             AttributeTab.Background = physics ? Brushes.Transparent : Brushes.White;
             PhysicsTab.Background = physics ? Brushes.White : Brushes.Transparent;
         }
@@ -61,13 +64,9 @@ public partial class MainView
         GravityField.Text = scene.Gravity.ToString(CultureInfo.InvariantCulture);
         SmoothOption.IsChecked = scene.Smooth; GroundOption.IsChecked = scene.Ground;
         bool live = Mode == PhysicsMode.Live, baked = Mode == PhysicsMode.Precomputed;
-        LiveButton.Content = live ? "✓  Real-time physics" : "Enable real-time physics";
-        BakeButton.Content = baked ? "✓  Precomputed physics" : "Enable precomputed physics";
         LiveButton.Background = live ? Brush.Parse("#D5E8FF") : Brush.Parse("#F2F3F5");
         BakeButton.Background = baked ? Brush.Parse("#D5E8FF") : Brush.Parse("#F2F3F5");
-        PhysicsStatus.Text = live ? "Drag points or throw blocks. Stop to reset." :
-            baked ? baking != null ? "Calculating motion…" : "Scrub to preview. Blocks stay in place." :
-            "Physics off. Choose a mode to simulate cloth.";
+        PhysicsStatus.IsVisible = baked && baking != null;
         syncingPhysics = false;
     }
 
@@ -81,7 +80,7 @@ public partial class MainView
     void ResetPhysics()
     {
         baking?.Cancel(); baking = null;
-        contactCache.Clear(); barriers.Clear(); simulations.Clear(); predictions.Clear();
+        liveMotion.Clear(); contactCache.Clear(); barriers.Clear(); simulations.Clear(); predictions.Clear();
         if (scene.Models.Any(m => m.Items.Any(e => e.Type == "Cube")))
             foreach (var m in scene.Models) barriers[m] = new BlockContacts(scene,m);
         if (Mode == PhysicsMode.Live)
@@ -130,6 +129,10 @@ public partial class MainView
         foreach (var (m,sim) in simulations)
         {
             var pose = sampled.TryGetValue(m,out var animated) ? animated : m.Positions();
+            // Sample the whole update, including all solver substeps.
+            if (show.Contains("Angular Momentum") && sim.Display.Count > 0)
+                liveMotion[m] = (new(sim.Display), 60f / steps);
+            else liveMotion.Remove(m);
             for (int i=0;i<steps;i++) sim.Step(pose,scene.Frame,1f/60,scene);
         }
         UpdateFrame();
