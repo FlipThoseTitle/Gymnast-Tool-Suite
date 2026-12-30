@@ -1,0 +1,313 @@
+using static System.Math;
+using System.Numerics;
+using Vector = Avalonia.Vector;
+namespace Gymnast_Tool_Suite.Views;
+
+internal partial class Viewport
+{
+    Point down, last;
+    bool middle, drag, recorded;
+    V axis, pivot, hover;
+    Point? gizmo;
+    bool right, boxing, extendBox, hoverCenter, panned;
+    Rect Box => new(Math.Min(down.X, mouse.X), Math.Min(down.Y, mouse.Y), Abs(down.X - mouse.X), Abs(down.Y - mouse.Y));
+    V Placement(Point p) => World(p, ui.chain.LastOrDefault()?.Position ?? (Abs(Forward.Y) > .9999f ? V.Zero : center));
+    static V Corner(int i) => new((i & 1) * 30 - 15, (i & 2) * 15 - 15, (i & 4) * 7.5f - 15);
+    readonly DispatcherTimer turn = new() { Interval = TimeSpan.FromMilliseconds(15) };
+    readonly System.Diagnostics.Stopwatch turning = new();
+    float fromYaw, fromPitch, toYaw, toPitch;
+    const float quarter = MathF.PI / 2;
+    bool Aligned => Abs(MathF.IEEERemainder(yaw, quarter)) < .0001f && Abs(MathF.IEEERemainder(pitch, quarter)) < .0001f;
+    void Turn(Vector delta)
+    {
+        float Step(float a, int direction) => (direction == 0 ? MathF.Round(a / quarter) :
+            direction > 0 ? MathF.Floor(a / quarter + .001f) + 1 : MathF.Ceiling(a / quarter - .001f) - 1) * quarter;
+        bool horizontal = Abs(delta.X) > Abs(delta.Y);
+        fromYaw = yaw; fromPitch = pitch;
+        toYaw = Step(turn.IsEnabled ? toYaw : yaw, horizontal ? Sign(delta.X) : 0);
+        toPitch = horizontal ? MathF.Round((turn.IsEnabled ? toPitch : pitch) / MathF.PI) * MathF.PI :
+            Step(turn.IsEnabled ? toPitch : pitch, -Sign(delta.Y));
+        turning.Restart(); turn.Start();
+    }
+    void AnimateTurn(object? sender, EventArgs e)
+    {
+        float t = Min(1, (float)turning.Elapsed.TotalSeconds / .20f);
+        float amount = t * t * (3 - 2 * t);
+        yaw = fromYaw + (toYaw - fromYaw) * amount; pitch = fromPitch + (toPitch - fromPitch) * amount;
+        if (t == 1) { yaw = MathF.IEEERemainder(toYaw, MathF.Tau); pitch = MathF.IEEERemainder(toPitch, MathF.Tau); turn.Stop(); }
+        InvalidateVisual();
+    }
+    (V direction, bool free) Handle(Point p)
+    {
+        if (gizmo is not Point origin || ui.selected.Count == 0 || ui.tool is not ("Move" or "Rotate" or "Scale")) return default;
+        double radius = ((Vector)(p - origin)).Length;
+        if (ui.tool != "Rotate" && radius <= 9) return (default, true);
+        double best = 5;
+        V direction = default;
+        foreach (var h in handles)
+        {
+            double distance = Distance(p, h.start, h.end);
+            if (distance < best) { direction = h.axis; best = distance; }
+        }
+        return (direction, direction == default && ui.tool == "Rotate" && Abs(radius - 71) < 4);
+    }
+    HashSet<Element> moving = [];
+    Dictionary<Element, V> initial = [];
+    bool Creating => ui.tool is "Node" or "Edge" or "Muscle" or "Capsule tool" or "Triangle tool" or "Cube";
+    static double Distance(Point p, Point a, Point b)
+    {
+        Vector v = b - a;
+        return ((Vector)(p - (a + v * Clamp(((p.X - a.X) * v.X + (p.Y - a.Y) * v.Y) / Max(.0001, v.Length * v.Length), 0, 1)))).Length;
+    }
+    (Model?, Element?) Hit(Point p)
+    {
+        if (Show("Center of Mass") && (Creating || ui.filter is "Free selection" or "Nodes only"))
+            foreach (var target in massTargets.AsEnumerable().Reverse())
+                if ((!Creating || target.model == ui.model) && ((Vector)(p - target.point)).Length <= 10)
+                    return (target.model, target.item);
+        // Rasterize only the cursor footprint. Filtering before rasterization also
+        // allows figures to be picked beneath the always-visible rig.
+        int r = (int)Ceiling(4 * dpi);
+        picking = true;
+        try
+        {
+            depth.Begin(2*r+1, 2*r+1, center, Right, Up, Forward, zoom*dpi, ortho, true);
+            depth.PickRegion((int)Ceiling(W*dpi), (int)Ceiling(H*dpi), (int)(p.X*dpi), (int)(p.Y*dpi));
+            var models = ui.scene.Models.Where(m => !Creating || m == ui.model).Select(m => (m, idx: m.Index(), pos: m.Positions())).ToArray();
+            if (!Creating && ui.filter is "Free selection" or "Figures only")
+                foreach (var (model, idx, pos) in models) DrawPose(model, idx, pos, false);
+            if (Creating ? ui.tool == "Capsule tool" : ui.filter is "Free selection" or "Edges only")
+            {
+                depth.Solid(true);
+                foreach (var (model, idx, pos) in models) DrawRig(model, idx, pos, 0);
+            }
+            if (Creating || ui.filter is "Free selection" or "Nodes only")
+            {
+                depth.Solid(true);
+                foreach (var (model, idx, pos) in models) DrawRig(model, idx, pos, 1);
+            }
+            return depth.Pick(r, r, r, Creating ? ui.model : null, ui.tool == "Capsule tool");
+        }
+        finally { picking = false; }
+    }
+    void BoxSelect()
+    {
+        var rect = Box;
+        bool Included(Element e) => ui.Allows(e) && e.F("Visible", 1) != 0 &&
+            Show(e.Point ? e.Type == "CenterOfMass" ? "Center of Mass" : "Nodes" : e.Section == "Edges" ? e.Type + "s" : e.Type);
+        foreach (var model in ui.scene.Models.OrderByDescending(m => m == ui.model))
+        {
+            var map = model.Index(); var pos = model.Positions();
+            bool Inside(string key) => pos.TryGetValue(key, out var v) && rect.Contains(P(v));
+            bool Contains(Element e)
+            {
+                if (e.Point) return Inside(e.Name);
+                if (e.Type == "Triangle") return Inside(e["Node1"]) && Inside(e["Node2"]) && Inside(e["Node3"]);
+                if (e.Type == "Capsule" && map.TryGetValue(e["Edge"], out var link)) e = link;
+                return Inside(e["End1"]) && Inside(e["End2"]);
+            }
+            var hits = map.Values.Where(e => Included(e) && Contains(e)).ToArray();
+            if (hits.Length == 0) continue;
+            ui.SelectGroup(model, hits, extendBox); return;
+        }
+    }
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+    {
+        zoom = Clamp(zoom * (float)Pow(1.12, e.Delta.Y), .002f, 1000); InvalidateVisual(); e.Handled = true;
+    }
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        Focus(); down = last = mouse = e.GetPosition(this);
+        var buttons = e.GetCurrentPoint(this).Properties;
+        if (buttons.IsRightButtonPressed) { right = true; panned = false; e.Pointer.Capture(this); e.Handled = true; return; }
+        bool shortcut = buttons.IsMiddleButtonPressed && ui.tool is "Move" or "Rotate" or "Scale" && ui.selected.Count > 0 && e.KeyModifiers == KeyModifiers.None;
+        middle = buttons.IsMiddleButtonPressed && !shortcut;
+        if (middle) { turn.Stop(); e.Pointer.Capture(this); return; }
+        if (!buttons.IsLeftButtonPressed && !shortcut) return;
+        ui.Stop();
+        Vector delta = down - Nav;
+        if (!shortcut && delta.Length < 22)
+        {
+            if (Max(Abs(delta.X), Abs(delta.Y)) < 10) ortho = !ortho;
+            else Turn(delta);
+            InvalidateVisual(); return;
+        }
+        recorded = false; drag = false; axis = default; moving.Clear();
+        if (e.ClickCount == 2 && !Creating && Show("Center of Mass") && ui.filter is "Free selection" or "Nodes only")
+        {
+            foreach (var (owner, item, point) in massTargets)
+                if (((Vector)(point - down)).Length <= 10) { ui.SelectChildren(owner, item); return; }
+            foreach (var (owner, point) in computedTargets)
+                if (((Vector)(point - down)).Length <= 10) { ui.SelectChildren(owner, null); return; }
+        }
+        var handle = Handle(down);
+        bool transform = shortcut || handle.free || handle.direction != default;
+        if (!shortcut) axis = handle.direction;
+        var (m, x) = transform ? (null, null) : Hit(down);
+        if (Creating)
+        {
+            ui.Record(); ui.modelSelected = false; Place(x, mouse);
+            if (ui.tool is "Edge" or "Muscle" or "Capsule tool" && ui.chain.Count > 0) { drag = true; e.Pointer.Capture(this); }
+            ui.Refresh(); return;
+        }
+        bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        if (!transform && x != null && m != null)
+        {
+            if (!ui.selected.Contains(x) || shift) ui.Activate(m, m.Parts.First(p => p.Items.Contains(x)), x, shift);
+            if (e.ClickCount == 2 && x.Point)
+            {
+                if (x.Type == "CenterOfMass") { ui.SelectChildren(m, x); return; }
+                ui.selected.Clear(); ui.selected.Add(x); ui.joint = x; var map = m.Index();
+                bool more;
+                do
+                {
+                    more = false;
+                    foreach (var link in m.Items.Where(z => z.Type == "Edge"))
+                    {
+                        if (!map.TryGetValue(link["End1"], out var a) || !map.TryGetValue(link["End2"], out var b)) continue;
+                        if (a.F("Rank") > b.F("Rank")) (a, b) = (b, a);
+                        if (ui.selected.Contains(a) && b.F("Rank") > a.F("Rank")) more |= ui.selected.Add(b);
+                    }
+                } while (more);
+                ui.Refresh(); return;
+            }
+            return;
+        }
+        else if (!transform)
+        {
+            if (!shift) ui.Activate(ui.model, ui.part);
+            boxing = true; extendBox = shift; e.Pointer.Capture(this); return;
+        }
+        moving = ui.model.Vertices(ui.selected);
+        if (moving.Count == 0 || ui.tool is not ("Move" or "Select") && moving.Count < 2) return;
+        pivot = ui.Pivot(moving);
+        initial = ui.model.Items.Where(z => z.Point).ToDictionary(z => z, z => z.Position);
+        drag = true; e.Pointer.Capture(this);
+    }
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        mouse = e.GetPosition(this); var diff = mouse - last; last = mouse;
+        if (boxing) { InvalidateVisual(); return; }
+        if (middle || right)
+        {
+            if (right)
+            {
+                if (!panned && ((Vector)(mouse - down)).Length < 4) return;
+                if (!panned) diff = mouse - down;
+                panned = true; center -= Right * (float)diff.X / zoom - Up * (float)diff.Y / zoom;
+            }
+            else if (e.KeyModifiers.HasFlag(KeyModifiers.Control)) zoom = Clamp(zoom * (float)Exp(-diff.Y * .01), .002f, 1000);
+            else { yaw -= (float)diff.X * .008f; pitch = MathF.IEEERemainder(pitch + (float)diff.Y * .008f, MathF.Tau); }
+            InvalidateVisual(); return;
+        }
+        if (Creating) { InvalidateVisual(); return; }
+        if (!drag)
+        {
+            var h = Handle(mouse);
+            if (hover != h.direction || hoverCenter != h.free) { (hover, hoverCenter) = h; InvalidateVisual(); }
+            return;
+        }
+        if (moving.Count == 0 || !recorded && ((Vector)(mouse - down)).Length < 2) return;
+        if (!recorded) { ui.Record(); recorded = true; }
+        foreach (var (x, v) in initial) if (x.Position != v) x.Position = v;
+        V shift = World(mouse, pivot) - World(down, pivot);
+        if (axis != default) shift = axis * V.Dot(axis, shift) / Max(.04f, 1 - MathF.Pow(V.Dot(axis, Forward), 2));
+        var start = down - P(pivot); var end = mouse - P(pivot);
+        float amount = (float)(mouse.X - down.X - mouse.Y + down.Y) * .012f;
+        if (ui.tool == "Rotate" && (axis == default || Abs(V.Dot(axis, Forward)) > .15f) && start.X * start.X + start.Y * start.Y > 64)
+        {
+            amount = (float)Atan2(start.Y * end.X - start.X * end.Y, start.X * end.X + start.Y * end.Y);
+            if (axis != default && V.Dot(axis, Forward) < 0) amount = -amount;
+        }
+        var rot = Quaternion.CreateFromAxisAngle(axis == default ? Forward : axis, amount);
+        V Change(V p) => ui.tool switch
+        {
+            "Rotate" => pivot + V.Transform(p - pivot, rot),
+            "Scale" => p + (axis == default ? p - pivot : V.Dot(p - pivot, axis) * axis) * (MathF.Exp(Clamp(amount, -6, 6)) - 1),
+            _ => p + shift
+        };
+        ui.model.Transform(moving, Change, e.KeyModifiers.HasFlag(KeyModifiers.Control), ui.tool == "Rotate" ? ui.joint : null); ui.Draw();
+    }
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        mouse = e.GetPosition(this);
+        if (right)
+        {
+            right = false; e.Pointer.Capture(null); e.Handled = true;
+            if (!panned)
+            {
+                var (m, x) = Hit(mouse);
+                if (m != null && x != null && !ui.selected.Contains(x)) ui.Activate(m, m.Parts.First(p => p.Items.Contains(x)), x);
+                ui.Actions(ui.model, ui.part, x, sceneMenu: true).Open(this);
+            }
+            return;
+        }
+        if (boxing)
+        {
+            boxing = false; e.Pointer.Capture(null);
+            if (((Vector)(mouse - down)).Length > 3) BoxSelect();
+            InvalidateVisual(); return;
+        }
+        if (middle) { middle = false; e.Pointer.Capture(null); InvalidateVisual(); return; }
+        if (drag && Creating && ((Vector)(e.GetPosition(this) - down)).Length > 5)
+        {
+            mouse = e.GetPosition(this); Place(Hit(mouse).Item2, mouse); ui.Run("Select");
+        }
+        if (recorded) foreach (var p in ui.model.Parts.Where(p => p.Layer && p.Nodes.Any(n => initial.TryGetValue(n, out var v) && n.Position != v))) p.Key(ui.scene.Frame);
+        bool changed = recorded || Creating;
+        middle = drag = recorded = false; e.Pointer.Capture(null);
+        (hover, hoverCenter) = Handle(mouse);
+        if (changed) ui.Refresh(); else ui.Draw();
+    }
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) { right = boxing = middle = drag = false; }
+    void Place(Element? hit, Point p)
+    {
+        var list = ui.part.Items; var chain = ui.chain; var names = ui.model.Index().Keys.ToHashSet();
+        Element Add(string type, V pos = default, string? name = null)
+        {
+            var x = Element.Create(name != null && names.Add(name) ? name : Model.Unique(names, type + "-"), type, pos); list.Add(x); return x;
+        }
+        void Cap(Element edge)
+        {
+            if (ui.model.Items.Any(x => x.Type == "Capsule" && x["Edge"] == edge.Name)) return;
+            var cap = Add("Capsule", default, "Capsule_" + edge.Name);
+            cap["Edge"] = edge.Name; cap["Radius1"] = cap["Radius2"] = "4"; cap["Margin1"] = cap["Margin2"] = "0";
+        }
+        void Tri(Element a, Element b, Element c)
+        {
+            var t = Add("Triangle"); t["Node1"] = a.Name; t["Node2"] = b.Name; t["Node3"] = c.Name;
+        }
+        if (hit?.Type == "Edge") { Cap(hit); chain.Clear(); ui.Run("Select"); return; }
+        var location = Placement(p);
+        if (ui.tool == "Cube")
+        {
+            var nodes = Enumerable.Range(0, 8).Select(i => Add("Node", location + Corner(i))).ToArray();
+            int[] ix = [0, 2, 3, 1, 4, 5, 7, 6, 0, 1, 5, 4, 2, 6, 7, 3, 0, 4, 6, 2, 1, 3, 7, 5];
+            for (int i = 0; i < ix.Length; i += 4) { Tri(nodes[ix[i]], nodes[ix[i + 1]], nodes[ix[i + 2]]); Tri(nodes[ix[i]], nodes[ix[i + 2]], nodes[ix[i + 3]]); }
+            ui.selected = nodes.ToHashSet(); ui.Run("Select"); return;
+        }
+        var node = hit ?? Add("Node", location); ui.selected = [node];
+        if (ui.tool == "Node" || chain.LastOrDefault() == node) return;
+        if (ui.tool == "Triangle tool")
+        {
+            if (chain.Count >= 3 && hit != null) { if (chain[^2] == node) (chain[^1], chain[^2]) = (chain[^2], chain[^1]); else chain[^1] = node; return; }
+            if (chain.TakeLast(2).Contains(node)) return;
+            if (chain.Count >= 2) Tri(chain[^2], chain[^1], node);
+            chain.Add(node); return;
+        }
+        if (chain.Count > 0)
+        {
+            var first = chain[^1]; string type = ui.tool == "Muscle" ? "Muscle" : "Edge";
+            var edge = ui.model.Items.FirstOrDefault(x => x.Type == type &&
+                (x["End1"] == first.Name && x["End2"] == node.Name || x["End1"] == node.Name && x["End2"] == first.Name));
+            if (edge == null)
+            {
+                edge = Add(type); edge["End1"] = first.Name; edge["End2"] = node.Name;
+                edge.Set("Length", V.Distance(first.Position, node.Position)); edge["Fixed"] = "0"; edge["Visible"] = edge["Collisible"] = "1";
+                if (type == "Muscle") { edge["Tension"] = edge["MinLength"] = "0"; edge["MaxLength"] = "100000"; }
+            }
+            if (ui.tool == "Capsule tool") Cap(edge);
+        }
+        chain.Clear(); chain.Add(node);
+    }
+}

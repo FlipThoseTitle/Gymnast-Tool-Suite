@@ -1,0 +1,114 @@
+<Project>
+  <PropertyGroup>
+    <ZipRelease Condition="'$(ZipRelease)' == ''">true</ZipRelease>
+    <_Platform Condition="'$(RuntimeIdentifier)' == 'win-x64'">Windows-x64</_Platform>
+    <_Platform Condition="'$(RuntimeIdentifier)' == 'linux-x64'">Linux-x64</_Platform>
+    <_Platform Condition="'$(RuntimeIdentifier)' == 'osx-x64'">macOS-x64</_Platform>
+    <_Platform Condition="'$(RuntimeIdentifier)' == 'osx-arm64'">macOS-arm64</_Platform>
+    <_ReleaseRoot>$(MSBuildProjectDirectory)/../publish</_ReleaseRoot>
+    <_Bundle Condition="$(RuntimeIdentifier.StartsWith('osx-'))">$(AssemblyName).app/Contents/</_Bundle>
+    <_Prefix Condition="'$(_Bundle)' != ''">$(_Bundle)MacOS/</_Prefix>
+    <PublishDir>$(_ReleaseRoot)/$(RuntimeIdentifier)/$(_Prefix)</PublishDir>
+  </PropertyGroup>
+
+  <Target Name="ValidateRelease" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(_Platform)' == ''" Text="Unsupported release platform $(RuntimeIdentifier)" />
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(Version)', '^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*)?$'))"
+           Text="Enter a version such as 1.2.3 or 1.2.3-beta.1" />
+  </Target>
+
+  <Target Name="PackageRelease" AfterTargets="Publish">
+    <PropertyGroup>
+      <_Executable>$(AssemblyName)</_Executable>
+      <_Executable Condition="'$(RuntimeIdentifier)' == 'win-x64'">$(AssemblyName).exe</_Executable>
+      <_Archive>$(_ReleaseRoot)/Gymnast-Tool-Suite-$(Version)-$(_Platform).zip</_Archive>
+      <_ShortVersion>$(Version.Split('-')[0])</_ShortVersion>
+      <_Plist><![CDATA[<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleExecutable</key><string>$(AssemblyName)</string>
+  <key>CFBundleName</key><string>$(AssemblyName)</string>
+  <key>CFBundleIdentifier</key><string>org.gymnasttoolsuite.desktop</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>$(_ShortVersion)</string>
+  <key>CFBundleShortVersionString</key><string>$(_ShortVersion)</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict></plist>]]></_Plist>
+    </PropertyGroup>
+    <WriteLinesToFile Condition="'$(_Bundle)' != ''" File="$(PublishDir)../Info.plist"
+                      Lines="$(_Plist)" Overwrite="true" />
+    <GymnastZip Condition="'$(ZipRelease)' == 'true'" Folder="$(PublishDir)" Prefix="$(_Prefix)"
+                Executable="$(_Executable)" Archive="$(_Archive)" />
+    <Message Condition="'$(ZipRelease)' == 'true'" Importance="high" Text="Created $(_Archive)" />
+
+    <!-- Reuse the restored runtime packs and the single version entered in VS Code. -->
+    <ItemGroup Condition="'$(PublishAllPlatforms)' == 'true'">
+      <_OtherRuntime Include="$(RuntimeIdentifiers)" Exclude="$(RuntimeIdentifier)" />
+    </ItemGroup>
+    <MSBuild Condition="'$(PublishAllPlatforms)' == 'true'" Projects="$(MSBuildProjectFullPath)"
+             Targets="Publish" Properties="RuntimeIdentifier=%(_OtherRuntime.Identity);PublishAllPlatforms=false" />
+  </Target>
+
+  <UsingTask TaskName="GymnastZip" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Folder Required="true" />
+      <Prefix />
+      <Executable Required="true" />
+      <Archive Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.IO.Compression" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        // Limit the archive to release files even when the folder is reused.
+        string temp = Archive + ".tmp";
+        using (var stream = File.Create(temp))
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create))
+        {
+            string prefix = (Prefix ?? "").Replace('\\', '/');
+            if (prefix.Length > 0)
+                zip.CreateEntryFromFile(Path.Combine(Folder, "..", "Info.plist"),
+                    prefix.Substring(0, prefix.Length - "MacOS/".Length) + "Info.plist");
+            foreach (var name in new[] { Executable, "Assimp-LICENSE.txt" })
+            {
+                var entry = zip.CreateEntryFromFile(Path.Combine(Folder, name), prefix + name, CompressionLevel.Fastest);
+                if (name != Executable || name.EndsWith(".exe")) continue;
+                entry.GetType().GetProperty("ExternalAttributes").SetValue(entry, 0x81ED << 16);
+            }
+        }
+        // Windows marks ZIP entries as DOS even with Unix permissions set.
+        // Set the executable's host byte to Unix in this comment-free, non-ZIP64 archive.
+        if (!Executable.EndsWith(".exe"))
+        using (var stream = File.Open(temp, FileMode.Open, FileAccess.ReadWrite))
+        using (var reader = new BinaryReader(stream))
+        {
+            stream.Seek(-22, SeekOrigin.End);
+            if (reader.ReadUInt32() != 0x06054b50) throw new InvalidDataException("Missing ZIP directory");
+            stream.Seek(-12, SeekOrigin.End);
+            int count = reader.ReadUInt16();
+            stream.Position += 4;
+            stream.Position = reader.ReadUInt32();
+            bool found = false;
+            for (int i = 0; i < count; i++)
+            {
+                long start = stream.Position;
+                if (reader.ReadUInt32() != 0x02014b50) throw new InvalidDataException("Invalid ZIP record");
+                stream.Position = start + 28;
+                int length = reader.ReadUInt16() + reader.ReadUInt16() + reader.ReadUInt16();
+                stream.Position = start + 38;
+                if (reader.ReadInt32() == (0x81ED << 16))
+                {
+                    stream.Position = start + 5;
+                    stream.WriteByte(3);
+                    found = true;
+                    break;
+                }
+                stream.Position = start + 46 + length;
+            }
+            if (!found) throw new InvalidDataException("Executable missing from ZIP");
+        }
+        if (File.Exists(Archive)) File.Replace(temp, Archive, null);
+        else File.Move(temp, Archive);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+</Project>

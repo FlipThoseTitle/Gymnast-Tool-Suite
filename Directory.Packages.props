@@ -4,7 +4,7 @@
         <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     </PropertyGroup>
     <ItemGroup>
-        <!-- Avalonia packages -->
+        <PackageVersion Include="AssimpNetter" Version="6.0.6" />
         <!-- Important: keep version in sync! -->
         <PackageVersion Include="Avalonia" Version="12.1.4" />
         <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.1.4" />

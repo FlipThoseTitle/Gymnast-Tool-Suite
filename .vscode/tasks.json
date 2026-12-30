@@ -1,0 +1,70 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Release: Windows x64 (no ZIP)",
+      "type": "process",
+      "command": "dotnet",
+      "args": [
+        "publish",
+        "${workspaceFolder}/Gymnast-Tool-Suite.Desktop/Gymnast-Tool-Suite.Desktop.csproj",
+        "-c",
+        "Release",
+        "-p:PublishProfile=SelfContained",
+        "-p:Version=${input:version}",
+        "-p:ZipRelease=false"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "Release: Windows x64 (ZIP)",
+      "type": "process",
+      "command": "dotnet",
+      "args": [
+        "publish",
+        "${workspaceFolder}/Gymnast-Tool-Suite.Desktop/Gymnast-Tool-Suite.Desktop.csproj",
+        "-c",
+        "Release",
+        "-p:PublishProfile=SelfContained",
+        "-p:Version=${input:version}",
+        "-p:ZipRelease=true"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "Release: All desktop platforms (ZIP)",
+      "type": "process",
+      "command": "dotnet",
+      "args": [
+        "publish",
+        "${workspaceFolder}/Gymnast-Tool-Suite.Desktop/Gymnast-Tool-Suite.Desktop.csproj",
+        "-c",
+        "Release",
+        "-p:PublishProfile=SelfContained",
+        "-p:Version=${input:version}",
+        "-p:PublishAllPlatforms=true"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": "$msCompile"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "version",
+      "type": "promptString",
+      "description": "Gymnast Tool Suite release version (e.g. 1.2.3)",
+      "default": "1.0.0"
+    }
+  ]
+}

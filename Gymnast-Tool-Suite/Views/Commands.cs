@@ -1,0 +1,100 @@
+using System.Diagnostics;
+using System.Threading.Tasks;
+using Avalonia.Platform.Storage;
+namespace Gymnast_Tool_Suite.Views;
+
+public partial class MainView
+{
+    const string link = "https://github.com/FlipThoseTitle/Gymnast-Tool-Suite";
+    async Task<bool> Confirm() => !Dirty() || await Dialog("Unsaved changes", "Discard changes to this scene?", "Discard");
+    async Task<bool> Dialog(string title, string message, string? yes = null, Control? input = null)
+    {
+        Window w = new() { Title = title, Width = 410, SizeToContent = SizeToContent.Height, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        StackPanel box = new() { Margin = new(20), Spacing = 14 };
+        box.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
+        if (input != null) box.Children.Add(input);
+        StackPanel row = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 10 };
+        if (yes != null) row.Children.Add(Btn("Cancel", () => w.Close(false)));
+        var ok = Btn(yes ?? "OK", () => w.Close(true)); ok.Classes.Add("active"); row.Children.Add(ok);
+        box.Children.Add(row); w.Content = box; return await w.ShowDialog<bool>(Owner);
+    }
+    internal async void Run(string n)
+    {
+        try
+        {
+            if (modes.Contains(n)) { tool = n; chain.Clear(); cameras[0].Focus(); }
+            else if (filters.Contains(n)) filter = n;
+            else if (layouts.Contains(n)) LayoutViews(1 << Array.IndexOf(layouts, n));
+            else if (skins.Contains(n)) onion = Array.IndexOf(skins, n);
+            else if (n == "Onion Skin") onion = onion == 0 ? 2 : 0;
+            else if (toggles.Contains(n)) { foreach (var camera in cameras) camera.ResetGhosts(); if (!show.Add(n)) show.Remove(n); else if (n == "Center of Mass") foreach (var camera in cameras.Take(windows)) camera.RevealGround(); }
+            else switch (n)
+                {
+                    case "Delete" when modelSelected: DeleteModel(model); break;
+                    case "Quit": Owner.Close(); break;
+                    case "Fit": Fit(); break;
+                    case "Key": KeyPose(); break;
+                    case "Play": Play(); break;
+                    case "Prev": Stop(); Seek(scene.Frame - 1); timeline.Follow(); break;
+                    case "Next": Stop(); Seek(scene.Frame + 1); timeline.Follow(); break;
+                    case "Undo":
+                    case "Redo":
+                        Stop(); var stack = n == "Undo" ? undo : redo;
+                        if (stack.Count > 0) { (stack == undo ? redo : undo).Push(scene.Save()); Restore(SceneData.Read(stack.Pop())); }
+                        break;
+                    case "GitHub": case "Check for Updates…": await Owner.Launcher.LaunchUriAsync(new Uri(link + (n == "GitHub" ? "" : "/releases/latest"))); break;
+                    case "Credits": await Dialog(n, "Gymnast Tool Suite · FlipThoseTitle\nBuilt with Avalonia and AssimpNetter.\nVector and Shadow Fight 2 are games by Nekki."); break;
+                    case "Preferences…":
+                        var degrees = new NumericUpDown { Minimum = -80, Maximum = 80, Value = (decimal)angle };
+                        var fps = new NumericUpDown { Minimum = 1, Maximum = 240, Value = scene.Fps };
+                        if (await Dialog("Preferences", "Shadow angle from vertical (degrees)", "Apply", new StackPanel { Children = { degrees, new TextBlock { Text = "Playback speed (fps)" }, fps, new TextBlock { Text = "Renderer  ·  " + cameras[0].Renderer, TextWrapping = TextWrapping.Wrap } } }))
+                        {
+                            Record(); angle = (double)(degrees.Value ?? 0); scene.Fps = (int)(fps.Value ?? SceneData.DefaultFps); Refresh();
+                        }
+                        break;
+                    case "Cut": case "Copy": case "Paste": case "Delete": case "Duplicate": case "Select All": case "Create MacroNode": case "Create CenterOfMass": Edit(n); break;
+                    default: await Files(n); break;
+                }
+            Draw();
+        }
+        catch (Exception ex) { await Dialog("Gymnast Tool Suite", ex.Message); }
+    }
+    async Task Files(string n)
+    {
+        Stop(); var storage = Owner.StorageProvider;
+        bool open = n is "Open…" or "Model…" or "Merge into model…" or "Animation…";
+        string ext = n switch { "Model…" or "Merge into model…" => "xml;obj;fbx", "Animation…" => "bin;bytes", "New Scene" or "Save" or "Save as…" or "Open…" => "gts", "Active XML only" => "xml", _ => n.ToLowerInvariant() };
+        var type = new FilePickerFileType(ext.ToUpperInvariant()) { Patterns = ext.Split(';').Select(x => "*." + x).ToArray() };
+        string? path = null;
+        if (n is "New Scene" or "Open…" && !await Confirm()) return;
+        if (open) path = (await storage.OpenFilePickerAsync(new() { Title = n, FileTypeFilter = [type], AllowMultiple = false })).FirstOrDefault()?.TryGetLocalPath();
+        else if (n != "New Scene") path = n == "Save" && file != null ? file : (await storage.SaveFilePickerAsync(new() { Title = n, DefaultExtension = ext, FileTypeChoices = [type], SuggestedFileName = Path.GetFileNameWithoutExtension(ext == "gts" ? file ?? "Untitled" : part.Name) + "." + ext }))?.TryGetLocalPath();
+        if (path == null && n != "New Scene") return;
+        if (n is "New Scene" or "Open…")
+        {
+            var data = path == null ? new SceneData() : SceneData.Read(File.ReadAllText(path));
+            file = path; undo.Clear(); redo.Clear(); Restore(data); saved = scene.Save(); Fit();
+        }
+        else if (n is "Model…" or "Merge into model…")
+        {
+            var p = Formats.Load(path!); var m = model;
+            bool empty = !m.Items.Any() && m.Parts.Count == 1 && !part.Layer;
+            if (!empty && n == "Model…") m = new() { Name = Model.Unique(scene.Models.Select(x => x.Name).ToHashSet(), "Model "), Parts = [] };
+            var test = new Model { Parts = empty ? [] : [.. m.Parts] }; test.Merge(p); test.Positions();
+            Record(); if (empty) m.Parts.Clear(); m.Merge(p); if (!scene.Models.Contains(m)) scene.Models.Add(m);
+            visibleRows.Clear(); ClearTrails(); m.Apply(); foreach (var camera in cameras) camera.ResetGhosts(); Activate(m, p); Fit();
+        }
+        else if (n == "Animation…")
+        {
+            if (part.Keys.Count > 0 && !await Dialog(n, "Replace keys on " + part.Name + "?", "Replace")) return;
+            Record(); Formats.Import(part, path!); scene.End = scene.Models.SelectMany(m => m.Parts).SelectMany(p => p.Keys.Keys).Max(); Seek(0); Fit(); Refresh();
+        }
+        else if (ext == "gts")
+        {
+            var data = scene.Save(); Formats.Atomic(path!, p => File.WriteAllText(p, data)); file = path; saved = data; UpdateTitle();
+        }
+        else if (ext == "xml") Formats.Atomic(path!, p => Formats.Xml(n == "XML" ? model.Parts : [part], p));
+        else if (ext is "bin" or "bytes") Formats.Atomic(path!, p => Formats.Export(model, part, p));
+        else Formats.Atomic(path!, p => Formats.WriteMesh!(model, p));
+    }
+}

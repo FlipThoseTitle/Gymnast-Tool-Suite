@@ -1,0 +1,306 @@
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using System.Runtime.InteropServices;
+using static System.MathF;
+
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Checks")]
+namespace Gymnast_Tool_Suite.Views;
+
+// All viewports own their depth, coverage and object ID buffers. Nearer surfaces
+// have larger reciprocal Z (or negative view Z for parallel projection).
+internal sealed class DepthSurface : IDisposable
+{
+    internal GpuSurface? Gpu;
+    int width, height;
+    int[] pixels = [], owners = [], stamp = [];
+    float[] depth = [];
+    int layer, alpha, id, firstId;
+    int[] rowStart = [], rowEnd = [];
+    bool remember;
+    internal readonly record struct Run(int Start, int End);
+    bool mask, parallel, black, outline;
+    float offsetX, offsetY;
+    float focal, scale, distance, shadowSlope;
+    V origin, right, up, forward;
+    WriteableBitmap? bitmap;
+    readonly List<(Model?, Element?)> objects = [];
+    public void Dispose() { bitmap?.Dispose(); bitmap = null; }
+    public void Begin(int w, int h, V center, V horizontal, V vertical, V direction, float zoom, bool ortho, bool silhouette)
+    {
+        if (Gpu == null && (w != width || h != height))
+        {
+            Dispose(); width = w; height = h;
+            pixels = new int[w * h]; owners = new int[w * h]; stamp = new int[w * h]; depth = new float[w * h]; rowStart = new int[h]; rowEnd = new int[h];
+        }
+        if (Gpu == null) { Array.Clear(pixels); Array.Clear(owners); Array.Clear(stamp); firstId = 1; }
+        objects.Clear(); objects.Add(default);
+        layer = 0; mask = false; black = silhouette; parallel = ortho; scale = zoom;
+        offsetX = w * .5f; offsetY = h * .5f;
+        focal = h * 1.45f; distance = focal / scale;
+        origin = center; right = horizontal; up = vertical; forward = direction;
+    }
+    public void PickRegion(int w, int h, int x, int y)
+    {
+        offsetX += w * .5f - x - .5f; offsetY += h * .5f - y - .5f;
+        focal = h * 1.45f; distance = focal / scale;
+    }
+    public void BeginMask(int opacity, float? slope = null, bool capture = false)
+    {
+        Gpu?.Mask(opacity);
+        remember = capture && Gpu == null;
+        if (remember) { Array.Fill(rowStart, width); Array.Fill(rowEnd, -1); }
+        mask = true; layer++; alpha = opacity; shadowSlope = slope ?? float.NaN;
+    }
+    public void Solid(bool overlay = false)
+    {
+        Gpu?.Solid(overlay);
+        mask = false;
+        if (overlay) firstId = objects.Count;
+    }
+    public void Object(Model m, Element e, bool selected)
+    {
+        outline = selected;
+        if (mask || Gpu != null) return;
+        id = objects.Count; objects.Add((m, e));
+    }
+    public int Pixel(int x, int y) => pixels[y * width + x];
+    public (Model?, Element?) Pick(int x, int y, int tolerance, Model? restrict, bool edges)
+    {
+        int best = 0, score = int.MaxValue;
+        for (int j = Math.Max(0, y - tolerance); j <= Math.Min(height - 1, y + tolerance); j++)
+            for (int i = Math.Max(0, x - tolerance); i <= Math.Min(width - 1, x + tolerance); i++)
+            {
+                int key = owners[j * width + i]; if (key == 0) continue;
+                var (m, e) = objects[key];
+                if (restrict != null && (restrict != m || !e!.Point && !(edges && e.Type == "Edge"))) continue;
+                int d = (i - x) * (i - x) + (j - y) * (j - y);
+                if (d > tolerance * tolerance) continue;
+                if (!e!.Point)
+                {
+                    if (e.Section == "Figures" && d != 0) continue;
+                    d += e.Section == "Figures" ? 20000 : 10000;
+                }
+                if (d < score) { score = d; best = key; }
+            }
+        return objects[best];
+    }
+    public void Redisplay(DrawingContext context, Rect bounds)
+    {
+        using var interpolation = context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.MediumQuality });
+        context.DrawImage(bitmap!, bounds);
+    }
+    public void Present(DrawingContext context, Rect bounds)
+    {
+        if (Gpu != null) { Gpu.Present(context, bounds); return; }
+        bitmap ??= new WriteableBitmap(new(width, height), new(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+        using (var fb = bitmap.Lock())
+        {
+            if (fb.RowBytes == width * 4) Marshal.Copy(pixels, 0, fb.Address, pixels.Length);
+            else for (int y = 0; y < height; y++) Marshal.Copy(pixels, y * width, fb.Address + y * fb.RowBytes, width);
+        }
+        using var interpolation = context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.MediumQuality });
+        context.DrawImage(bitmap, bounds);
+    }
+    // Store only covered horizontal runs. A frame can be reused with a different
+    // opacity when the playhead moves, without keeping a screen-sized bitmap.
+    internal Run[] Capture()
+    {
+        List<Run> result = [];
+        for (int y = 0; y < height; y++)
+        {
+            int i = y * width + rowStart[y], end = y * width + rowEnd[y];
+            while (i <= end)
+            {
+                if (stamp[i] != layer) { i++; continue; }
+                int start = i;
+                while (i <= end && stamp[i] == layer) i++;
+                result.Add(new(start, i));
+            }
+        }
+        return result.ToArray();
+    }
+    internal void Replay(Run[] spans, int opacity)
+    {
+        foreach (var span in spans) for (int i = span.Start; i < span.End; i++)
+        {
+            int old = (int)((uint)pixels[i] >> 24);
+            pixels[i] = (opacity + (old * (255 - opacity) + 127) / 255) << 24;
+        }
+    }
+    void Write(int index, float z, int color)
+    {
+        if (mask)
+        {
+            // The complete pose contributes at most once to any one pixel.
+            if (stamp[index] == layer) return;
+            stamp[index] = layer;
+            if (remember)
+            {
+                int y = index / width, x = index - y * width;
+                if (x < rowStart[y]) rowStart[y] = x;
+                if (x > rowEnd[y]) rowEnd[y] = x;
+            }
+            int old = (int)((uint)pixels[index] >> 24);
+            pixels[index] = (alpha + (old * (255 - alpha) + 127) / 255) << 24;
+        }
+        else if (owners[index] < firstId || z > depth[index])
+        {
+            depth[index] = z; owners[index] = id;
+            pixels[index] = outline ? unchecked((int)0xffffd000) : color;
+        }
+    }
+    V View(V p)
+    {
+        if (mask && !float.IsNaN(shadowSlope)) p = new(p.X + p.Y * shadowSlope, 0, p.Z);
+        var d = p - origin;
+        return new(V.Dot(d, right), -V.Dot(d, up), V.Dot(d, forward) + (parallel ? 0 : distance));
+    }
+    V Project(V p)
+    {
+        var s = parallel ? scale : focal / p.Z;
+        return new(offsetX + p.X * s, offsetY + p.Y * s, parallel ? -p.Z : 1 / p.Z);
+    }
+    // Keep useful depth precision around the orbit target as the user zooms.
+    internal static float NearPlane(float focusDistance) => Max(.001f, focusDistance * .02f);
+    float Near => NearPlane(distance);
+    // Two broad vertical lights keep the middle of a rounded limb dark.
+    // Side fill separates adjacent upright faces as the camera orbits.
+    float Light(V normal, V point)
+    {
+        float vertical = Abs(normal.Y);
+        float rolloff = vertical * (.28f + .72f * vertical);
+        float band = (normal.Y > 0 ? 64f : 58f) * rolloff;
+        float fill = 8f * V.Dot(normal, -forward) - 9f * V.Dot(normal, right);
+        // A shallow falloff across depth gives broad planar surfaces a soft gradient.
+        float offset = V.Dot(point - origin, forward) / distance;
+        float falloff = Math.Clamp(offset * (30f + 45f * vertical), -12f, 12f);
+        return Math.Clamp(75f + band + fill - falloff, 62f, 155f);
+    }
+    public void Triangle(V a, V b, V c)
+    {
+        var normal = V.Cross(b - a, c - a);
+        if (normal.LengthSquared() < 1e-12f) return;
+        normal = V.Normalize(normal);
+        // Both windings are accepted. Use the actual camera side of the plane
+        // for perspective so a large coplanar quad never shows a diagonal seam.
+        var toSurface = parallel ? forward : a - origin + forward * distance;
+        if (V.Dot(normal, toSurface) > 0) normal = -normal;
+        if (mask || black) Face(View(a), View(b), View(c), 0, 0, 0);
+        else Face(View(a), View(b), View(c), Light(normal, a), Light(normal, b), Light(normal, c));
+    }
+    void Face(V a, V b, V c, float l0, float l1, float l2)
+    {
+        if (Gpu != null)
+        {
+            uint ColorOf(float light) => outline ? 0xff00d0ff : black || mask ? 0xff000000 : 0xff000000 | ((uint)light * 0x010101);
+            Gpu.Face(a, b, c, ColorOf(l0), ColorOf(l1), ColorOf(l2)); return;
+        }
+        if (parallel || Min(a.Z, Min(b.Z, c.Z)) >= Near)
+        {
+            Fill(Project(a), Project(b), Project(c), l0, l1, l2); return;
+        }
+        if (Max(a.Z, Max(b.Z, c.Z)) < Near) return;
+        Span<V> input = stackalloc V[] { a, b, c };
+        Span<float> shade = stackalloc float[] { l0, l1, l2 };
+        Span<V> points = stackalloc V[4]; Span<float> light = stackalloc float[4];
+        int count = 0;
+        for (int i = 0; i < 3; i++)
+        {
+            int j = (i + 1) % 3; var p = input[i]; var q = input[j];
+            if (p.Z >= Near) { points[count] = Project(p); light[count++] = shade[i]; }
+            if ((p.Z >= Near) == (q.Z >= Near)) continue;
+            float t = (Near - p.Z) / (q.Z - p.Z);
+            var cut = V.Lerp(p, q, t); cut.Z = Near;
+            points[count] = Project(cut); light[count++] = shade[i] + (shade[j] - shade[i]) * t;
+        }
+        for (int i = 2; i < count; i++) Fill(points[0], points[i - 1], points[i], light[0], light[i - 1], light[i]);
+    }
+    void Fill(V a, V b, V c, float l0, float l1, float l2)
+    {
+        float dx = b.X - a.X, dy = b.Y - a.Y, ex = c.X - a.X, ey = c.Y - a.Y;
+        float det = dx * ey - dy * ex;
+        if (Abs(det) < 1e-7f || !float.IsFinite(det)) return;
+        int x0 = (int)Max(0, Floor(Min(a.X, Min(b.X, c.X)))), x1 = (int)Min(width - 1, Max(a.X, Max(b.X, c.X)));
+        int y0 = (int)Max(0, Floor(Min(a.Y, Min(b.Y, c.Y)))), y1 = (int)Min(height - 1, Max(a.Y, Max(b.Y, c.Y)));
+        if (x0 > x1 || y0 > y1) return;
+        float du = ey / det, dv = -dy / det;
+        for (int y = y0; y <= y1; y++)
+        {
+            float u = ((x0 + .5f - a.X) * ey - (y + .5f - a.Y) * ex) / det;
+            float v = ((y + .5f - a.Y) * dx - (x0 + .5f - a.X) * dy) / det;
+            for (int x = x0; x <= x1; x++, u += du, v += dv)
+            {
+                if (u < -.00001f || v < -.00001f || u + v > 1.00001f) continue;
+                float z = a.Z + (b.Z - a.Z) * u + (c.Z - a.Z) * v;
+                int value = black || mask ? 0 : (int)(l0 + (l1 - l0) * u + (l2 - l0) * v);
+                Write(y * width + x, z, unchecked((int)0xff000000) | value * 0x010101);
+            }
+        }
+    }
+    public void Segment(V start, V end, float radius, int rgb)
+    {
+        V a = View(start), b = View(end);
+        if (!parallel)
+        {
+            if (Max(a.Z, b.Z) < Near) return;
+            if (a.Z < Near) a = V.Lerp(a, b, (Near - a.Z) / (b.Z - a.Z));
+            if (b.Z < Near) b = V.Lerp(b, a, (Near - b.Z) / (a.Z - b.Z));
+        }
+        if (Gpu != null) { Gpu.Line(a, b, radius, (uint)(outline ? 0xffd000 : rgb)); return; }
+        var p = Project(a); var q = Project(b);
+        float dx = q.X - p.X, dy = q.Y - p.Y, len = Max(.000001f, dx * dx + dy * dy);
+        int y0 = (int)Max(0, Floor(Min(p.Y, q.Y) - radius)), y1 = (int)Min(height - 1, Max(p.Y, q.Y) + radius);
+        for (int y = y0; y <= y1; y++)
+        {
+            float row = y + .5f - p.Y;
+            float left = Min(p.X, q.X) - radius, right = Max(p.X, q.X) + radius;
+            if (Abs(dy) > .001f)
+            {
+                float mid = p.X + row * dx / dy, span = radius * Sqrt(len) / Abs(dy);
+                left = Max(left, mid - span); right = Min(right, mid + span);
+            }
+            for (int x = (int)Max(0, Floor(left)); x <= (int)Min(width - 1, right); x++)
+            {
+                float col = x + .5f - p.X, t = Math.Clamp((col * dx + row * dy) / len, 0, 1);
+                float sx = col - t * dx, sy = row - t * dy;
+                if (sx * sx + sy * sy <= radius * radius) Write(y * width + x, p.Z + t * (q.Z - p.Z), unchecked((int)0xff000000) | rgb);
+            }
+        }
+    }
+    public void Capsule(V a, V b, float r, float s)
+    {
+        // Tapered surface with two hemispheres, also valid for a zero-length sphere.
+        var axis = V.DistanceSquared(a, b) < 1e-10f ? V.UnitY : V.Normalize(b - a);
+        var u = V.Normalize(V.Cross(axis, Abs(axis.Y) < .95f ? V.UnitY : V.UnitX));
+        var v = V.Cross(axis, u);
+        float length = V.Distance(a, b);
+        float taper = length > .0001f ? Math.Clamp((r - s) / length, -1f, 1f) : 0;
+        const int steps = 2, n = 8;
+        Span<V> ring = stackalloc V[n], previous = stackalloc V[n], current = stackalloc V[n];
+        Span<float> before = stackalloc float[n], after = stackalloc float[n];
+        for (int i = 0; i < n; i++) { float turn = Tau * i / n; ring[i] = u * Cos(turn) + v * Sin(turn); }
+        for (int j = 0; j <= 2 * steps + 1; j++)
+        {
+            bool bottom = j <= steps;
+            float angle = (j - steps - (bottom ? 0 : 1)) * PI / (2 * steps);
+            float h = Sin(angle), w = Cos(angle);
+            for (int i = 0; i < n; i++)
+            {
+                V normal = ring[i] * w + axis * h;
+                var point = (bottom ? a : b) + normal * (bottom ? r : s);
+                current[i] = View(point);
+                // Blend the slope of the barrel into both caps without moving vertices.
+                if (!mask && !black && taper != 0 && w > .001f)
+                    normal = V.Normalize(normal + axis * (taper * w * w * w));
+                after[i] = mask || black ? 0 : Light(normal, point);
+            }
+            if (j > 0) for (int i = 0; i < n; i++)
+            {
+                int k = (i + 1) % n;
+                if (j > 1) Face(previous[i], previous[k], current[i], before[i], before[k], after[i]);
+                if (j <= 2 * steps) Face(previous[k], current[k], current[i], before[k], after[k], after[i]);
+            }
+            current.CopyTo(previous); after.CopyTo(before);
+        }
+    }
+}

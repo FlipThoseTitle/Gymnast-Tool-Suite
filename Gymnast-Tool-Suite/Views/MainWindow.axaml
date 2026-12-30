@@ -6,7 +6,7 @@
         xmlns:views="using:Gymnast_Tool_Suite.Views"
         mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
         x:Class="Gymnast_Tool_Suite.Views.MainWindow"
-        Icon="/Assets/avalonia-logo.ico"
-        Title="Gymnast_Tool_Suite">
+        Icon="/Assets/gymnast-tool-suite.ico"
+        Title="Gymnast Tool Suite" Width="1320" Height="860" MinWidth="940" MinHeight="620" WindowState="Maximized">
         <views:MainView />
 </Window>
