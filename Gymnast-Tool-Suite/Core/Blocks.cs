@@ -56,11 +56,48 @@ internal static class Blocks
         return V.Transform(hit,rotation);
     }
 
+    // A primitive is edited as one transform. Expand it into the same XML
+    // elements for export, conversion and simulation, without exposing handles.
+    internal static Part Geometry(Element cube, HashSet<string> taken)
+    {
+        var mesh = new Part { Name = cube.Name };
+        var size = Size(cube);
+        float rise = Rise(cube);
+        for (int i=0;i<8;i++)
+        {
+            var n = Element.Create(Model.Unique(taken,"Node-"),"Node",
+                cube.Position + V.Transform(Corner(i,size,rise),cube.Rotation));
+            n["Fixed"] = cube.F("Fixed",1) != 0 ? "1" : "0";
+            n["Collisible"] = Floor.Enabled(cube) ? "1" : "0";
+            mesh.Items.Add(n);
+        }
+        // Perimeter, face diagonals and through-body braces. The second
+        // diagonal of each face keeps the one-pass solver symmetric.
+        for (int mask=1;mask<8;mask++)
+            for (int a=0;a<8;a++)
+            {
+                int b = a^mask;
+                if (b<=a) continue;
+                var link = new Element { Name=Model.Unique(taken,"Edge-"), ["Type"]="Edge",
+                    ["End1"]=mesh.Items[a].Name, ["End2"]=mesh.Items[b].Name,
+                    ["Fixed"]="0", ["Visible"]=mask is 1 or 2 or 4 ? "1" : "0", ["Collisible"]="0" };
+                link.Set("Length",V.Distance(Corner(a,size,rise),Corner(b,size,rise)));
+                mesh.Items.Add(link);
+            }
+        void Face(int a, int b, int c) => mesh.Items.Add(new Element
+        {
+            Name = Model.Unique(taken, "Triangle-"), ["Type"] = "Triangle",
+            ["Node1"] = mesh.Items[Faces[a]].Name, ["Node2"] = mesh.Items[Faces[b]].Name,
+            ["Node3"] = mesh.Items[Faces[c]].Name, ["Collisible"]=Floor.Enabled(cube) ? "1" : "0"
+        });
+        for (int i=0;i<Faces.Length;i+=4) { Face(i,i+1,i+2); Face(i,i+2,i+3); }
+        return mesh;
+    }
+
     internal static Element[] Convert(Model model, Part part, Element cube)
     {
-        var taken = model.Index().Keys.ToHashSet();
-        var nodes = Enumerable.Range(0,8).Select(i => Element.Create(Model.Unique(taken, "Node-"),
-            "Node", cube.Position + V.Transform(Corner(i, Size(cube), Rise(cube)),cube.Rotation))).ToArray();
+        var mesh = Geometry(cube,model.Index().Keys.ToHashSet());
+        var nodes = mesh.Nodes.ToArray();
         foreach (var pose in part.AllPoses)
         {
             if (!pose.Points.Remove(cube.Name,out var center)) continue;
@@ -70,13 +107,7 @@ internal static class Blocks
         }
         part.PhysicsStart = null;
         part.Items.Remove(cube);
-        part.Items.AddRange(nodes);
-        void Face(int a, int b, int c) => part.Items.Add(new Element
-        {
-            Name = Model.Unique(taken, "Triangle-"), ["Type"] = "Triangle",
-            ["Node1"] = nodes[Faces[a]].Name, ["Node2"] = nodes[Faces[b]].Name, ["Node3"] = nodes[Faces[c]].Name
-        });
-        for (int i = 0; i < Faces.Length; i += 4) { Face(i,i+1,i+2); Face(i,i+2,i+3); }
+        part.Items.AddRange(mesh.Items);
         return nodes;
     }
 }

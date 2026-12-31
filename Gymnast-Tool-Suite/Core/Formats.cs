@@ -26,8 +26,7 @@ public static class Formats
             foreach(var x in group.Elements()){
                 var name=x.Name.LocalName;
                 Element e=new(){Name=name,A=x.Attributes().ToDictionary(a=>a.Name.LocalName,a=>a.Value)};
-                e.RemoveObsoleteAttributes();
-                if (bool.TryParse(e["Cloth"], out bool cloth)) e["Cloth"] = cloth ? "1" : "0";
+                e.NormalizeAttributes();
                 if(e.F("Mass")<0)throw new InvalidDataException("Negative mass · "+name);
                 part.Items.Add(e);
             }
@@ -35,6 +34,9 @@ public static class Formats
         return part;
     }
     public static void Xml(IEnumerable<Part> parts,string path){
+        var layers=parts.ToArray();
+        var taken=layers.SelectMany(p=>p.Items).Select(e=>e.Name).ToHashSet();
+        parts=layers.Select(p=>p.Primitive is {} block ? Blocks.Geometry(block,taken) : p).ToArray();
         var root=new XElement("Scene");
         foreach(var name in Sections)root.Add(new XElement(name,parts.SelectMany(p=>p.Items).Where(e=>e.Section==name)
             .Select(e=>new XElement(e.Name,e.A.Where(a=>!e.ObsoleteAttribute(a.Key)).Select(a=>new XAttribute(a.Key,a.Value))))));
@@ -108,9 +110,13 @@ public static class Formats
         WriteAnimation(part, path, part.LastFrame + 1, Frame);
     }
 
-    internal static void WriteAnimation(Part part, string path, int count, Func<int,Dictionary<string,V>> sample)
+    internal static void WriteAnimation(Part part, string path, int count, Func<int,Dictionary<string,V>> sample,
+        Func<int,System.Numerics.Quaternion>? rotation = null)
     {
-        var nodes = part.Nodes.ToArray();
+        var block=part.Primitive;
+        var nodes = (block==null ? part : Blocks.Geometry(block,[])).Nodes.ToArray();
+        var corners = block==null ? null : Enumerable.Range(0,8)
+            .Select(i=>Blocks.Corner(i,Blocks.Size(block),Blocks.Rise(block))).ToArray();
         if (nodes.Length == 0 || count <= 0) throw new InvalidDataException("Key a pose on this XML layer first.");
         using var writer = new BinaryWriter(File.Create(path));
         writer.Write(count);
@@ -119,9 +125,11 @@ public static class Formats
             writer.Write(part.ExportFlag(i));
             writer.Write(nodes.Length);
             var positions = sample(i);
-            foreach (var node in nodes)
+            var orientation=block==null ? default : rotation?.Invoke(i) ?? part.RotationAt(i);
+            for (int j=0;j<nodes.Length;j++)
             {
-                var v = positions[node.Name];
+                var v = block==null ? positions[nodes[j].Name]
+                    : positions[block.Name]+V.Transform(corners![j],orientation);
                 writer.Write(v.X); writer.Write(v.Y); writer.Write(v.Z);
             }
         }

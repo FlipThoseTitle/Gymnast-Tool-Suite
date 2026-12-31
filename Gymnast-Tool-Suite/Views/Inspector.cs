@@ -41,8 +41,8 @@ public partial class MainView
         "Fixed" => "Lock a node or both ends of an edge in place. Press F to switch this on or off.",
         "Visible" => "Show or hide this object in the scene. Press H to switch visibility.",
         "Collisible" => "Let this object collide with other objects. Press C to switch collisions on or off.",
-        "Cloth" => "Let physics move this node when animation does not control it. Cloth nodes appear red.",
-        "Attenuation" => "Slow cloth motion outside ragdoll frames. Use 0 for no slowing or 1 to clear the previous speed each step.",
+        "Cloth" => "Let physics move this node when animation does not control it. Cloth nodes appear red. Turning Cloth off removes Attenuation.",
+        "Attenuation" => "Control how much motion carries over each step. 0 keeps it, 1 stops it. Negative values increase speed. Values above 1 reverse direction and above 2 also increase speed.",
         "BodyPart" or "Bodypart" => "Choose which body part this edge represents in Shadow Fight 2.",
         "Defense" => "Choose the defense used for this body part in Shadow Fight 2.",
         "Length" => "Distance in centimeters that this link tries to keep between its two nodes during physics.",
@@ -393,7 +393,7 @@ public partial class MainView
                 selected = [.. Blocks.Convert(owner,source,x)];
                 show.Add("Triangle"); Refresh();
             });
-            Hints.Set(convert,"Convert to XML mesh","Replace this solid shape with editable nodes and triangles. It will stop behaving as a single block.");
+            Hints.Set(convert,"Convert to XML mesh","Replace this solid shape with editable nodes, edges and triangles. It will stop behaving as a single block.");
             convert.Classes.Add("importAction");
             convert.Margin = new(6);
             Fields.Children.Add(convert);
@@ -521,7 +521,11 @@ public partial class MainView
                 var toggle = Btn("", () =>
                 {
                     Record();
-                    foreach (var item in targets) item[key] = state == "1" ? "0" : "1";
+                    foreach (var item in targets)
+                    {
+                        if (key == "Cloth") item.SetCloth(state != "1");
+                        else item[key] = state == "1" ? "0" : "1";
+                    }
                     Refresh();
                 });
                 toggle.HorizontalAlignment = HorizontalAlignment.Stretch;

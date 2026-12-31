@@ -365,7 +365,18 @@ internal partial class Viewport : Surface
                 if (ui.scene.Ground) origin.Y = Max(ui.tool == "Create Capsule" ? 4 : 0, origin.Y);
                 var leftEnd = origin - Right * 15;
                 var rightEnd = origin + Right * 15;
-                if (ui.tool == "Create Capsule")
+                if (ui.tool == "Create Tetrahedron")
+                {
+                    var corners = Creation.TetrahedronPoints(origin,Right,Up,ui.scene.Ground);
+                    var pen = new Pen(ink,1.7);
+                    for (int i=0;i<corners.Length;i++)
+                    {
+                        var point = P(corners[i]);
+                        for (int j=0;j<i;j++) c.DrawLine(pen,point,P(corners[j]));
+                        c.DrawEllipse(ink,null,point,4,4);
+                    }
+                }
+                else if (ui.tool == "Create Capsule")
                 {
                     BeginOverlay();
                     picker.Capsule(leftEnd, rightEnd, 4, 4);

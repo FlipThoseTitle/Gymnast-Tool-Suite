@@ -92,8 +92,8 @@ public partial class MainView : UserControl
         Hints.Set(ClearSearch,"Clear the filter","Show all names and types in the hierarchy again.");
         Hints.Set(AddLayer,"Add to the timeline","Select a model file, cube or trapezoid in the hierarchy, then click here to add its timeline row.");
         Hints.Set(SmoothOption,"Smoother playback","Preview extra poses between frames. Your keyframes stay the same.");
-        Hints.Set(GroundOption,"Ground collision","Stop objects with Collisible turned on from passing through the floor at Y = 0.");
-        Hints.Set(GravityField,"Gravity","Set how strongly objects fall. Enter 0 for no gravity or 980 for Earth-like gravity in cm/s².");
+        Hints.Set(GroundOption,"Ground collision","Simulated objects with Collisible on land on an infinite floor at Y = 0. Animation keys can still go below it.");
+        Hints.Set(GravityField,"Gravity","Set how strongly objects fall. Use 0 for no gravity, 980 for Earth, or 1440 for Vector-Unity in cm/s².");
         InitializePhysics(); BuildMenu(); Toolbar(); LayoutViews(1);
         AddModel.Click += (_, _) => { Record(); model = new() { Name = Model.Unique(scene.Models.Select(x => x.Name).ToHashSet(), "Model ") }; scene.Models.Add(model); ResetPhysics(); SetActive(model, model.Parts[0]); };
         play.Click += (_, _) => Play();
@@ -368,10 +368,6 @@ public partial class MainView : UserControl
                 BlockPose(m,buffer,before);
                 foreach (var point in m.Items.Where(e => e.Point && e.Position != buffer[e.Name])) point.Position = buffer[point.Name];
             }
-            if (scene.Ground)
-                foreach (var item in m.Items)
-                    if (item.Point && Contacts(m).Contains(item.Name) && buffer[item.Name].Y < Floor.Height(item))
-                        item.Position = buffer[item.Name] = Floor.Limit(item,buffer[item.Name],Contacts(m));
         }
         if (Playing) timeline.Follow();
         foreach (var (key, editor) in coordinates)
@@ -401,7 +397,7 @@ public partial class MainView : UserControl
                   + (modifiers.HasFlag(KeyModifiers.Alt) ? "Alt + " : "")
                   + (modifiers.HasFlag(KeyModifiers.Shift) ? "Shift + " : "")
                   + (modifiers.HasFlag(KeyModifiers.Meta) ? "Meta + " : "")
-                  + e.Key;
+                  + (e.Key is >= Key.D1 and <= Key.D7 ? e.Key.ToString()[1..] : e.Key.ToString());
         if (shortcuts.Count == 10) shortcuts.Dequeue();
         shortcuts.Enqueue(label);
         ControlHistory.Text = string.Join("\n", shortcuts);
@@ -429,6 +425,23 @@ public partial class MainView : UserControl
         }
         if (e.Key == Key.Space && spaceDown) { e.Handled = true; return; }
         if (e.Source is Visual source && (source is TextBox || source.FindAncestorOfType<TextBox>() != null)) return;
+        if (e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift)
+        {
+            int index = e.Key switch
+            {
+                >= Key.D1 and <= Key.D7 => e.Key - Key.D1,
+                >= Key.NumPad1 and <= Key.NumPad7 => e.Key - Key.NumPad1,
+                _ => -1
+            };
+            if (index >= 0)
+            {
+                e.Handled = true;
+                if (!toggleKeysDown.Add(e.Key)) return;
+                if (ControlHistory.IsVisible) ShowShortcut(e);
+                Run(e.KeyModifiers == KeyModifiers.Shift ? displayTools[index] : modes[4+index]);
+                return;
+            }
+        }
         if (e.Key is Key.F or Key.C && e.KeyModifiers == KeyModifiers.None)
         {
             e.Handled = true;

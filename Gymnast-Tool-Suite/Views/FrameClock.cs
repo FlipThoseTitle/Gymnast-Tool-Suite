@@ -68,6 +68,8 @@ public partial class MainView
         Playing = true;
         firstFrame = scene.Frame;
         started = clock.Elapsed.TotalMilliseconds;
+        lastPhysics=started;
+        lastPlaybackTick=0;
         nextSample = started + 1000d / Math.Min(MaxPreviewFps, scene.Fps * (scene.Smooth ? 3 : 1));
         Schedule();
     }
@@ -139,6 +141,7 @@ public partial class MainView
         if (!looping && firstFrame + tick >= scene.End)
         {
             Seek(scene.End,playback:true);
+            if (Mode==PhysicsMode.Live) Simulate(started+(scene.End-firstFrame)*1000d/scene.Fps);
             Stop();
             Inspect();
             return;
@@ -164,11 +167,6 @@ public partial class MainView
             m.FollowChildren(current);
             if (Mode == PhysicsMode.Off && barriers.ContainsKey(m))
                 BlockPose(m,current,sampled.GetValueOrDefault(m) ?? m.Positions());
-            if (scene.Ground)
-            {
-                var contacts = Contacts(m);
-                foreach (var n in m.Items.Where(n => n.Point)) current[n.Name] = Floor.Limit(n,current[n.Name],contacts);
-            }
             sampled[m] = current;
         }
         UpdateFrame();

@@ -8,10 +8,12 @@ public partial class MainView
     internal enum PhysicsMode { Off, Live, Precomputed }
     internal PhysicsMode Mode { get; private set; }
     readonly Dictionary<Model,Simulation> simulations = [];
+    readonly Dictionary<Element,Simulation> primitiveOwners = [];
     readonly Dictionary<Model,Simulation.Cache> predictions = [];
     CancellationTokenSource? baking;
     Task? calculation;
     double lastPhysics;
+    long lastPlaybackTick;
     bool syncingPhysics;
 
     void InitializePhysics()
@@ -53,7 +55,6 @@ public partial class MainView
         {
             if (syncingPhysics) return;
             Record(); scene.Ground = GroundOption.IsChecked == true;
-            if (scene.Ground) foreach (var m in scene.Models) ClampEdit(m);
             Refresh();
         };
         SyncPhysics();
@@ -86,7 +87,7 @@ public partial class MainView
     void ResetPhysics()
     {
         baking?.Cancel(); baking = null;
-        liveMotion.Clear(); contactCache.Clear(); barriers.Clear(); simulations.Clear(); predictions.Clear();
+        liveMotion.Clear(); contactCache.Clear(); barriers.Clear(); simulations.Clear(); primitiveOwners.Clear(); predictions.Clear();
         if (scene.Models.Any(m => m.Items.Any(e => e.IsBlock)))
             foreach (var m in scene.Models) barriers[m] = new BlockContacts(scene,m);
         if (Mode == PhysicsMode.Live)
@@ -95,6 +96,9 @@ public partial class MainView
             foreach (var m in scene.Models)
                 simulations.Add(m,new Simulation(m,true) { OtherRotation = LiveRotation, OtherPose = other =>
                     simulations.TryGetValue(other,out var state) && state.Display.Count > 0 ? state.Display : other.Positions() });
+            foreach (var (m,sim) in simulations)
+                foreach (var item in m.Items)
+                    if (item.IsBlock) primitiveOwners[item]=sim;
             Schedule();
         }
         calculation = Mode == PhysicsMode.Precomputed ? Precompute() : null;
@@ -129,17 +133,47 @@ public partial class MainView
 
     void Simulate(double now)
     {
-        int steps = Math.Clamp((int)Math.Round((now-lastPhysics)/Period),0,6);
+        const double tick = 1000d / Simulation.TickRate;
+        int steps = Math.Clamp((int)Math.Floor((now-lastPhysics)/tick + 1e-9),0,6);
+        long playbackTick = Playing ? (long)Math.Floor((now-started)/tick+1e-9) : 0;
+        if (Playing) steps=(int)Math.Clamp(playbackTick-lastPlaybackTick,0,6);
         if (steps == 0) return;
-        lastPhysics = Math.Max(now-Period,lastPhysics+steps*Period);
+        lastPlaybackTick=playbackTick;
+        lastPhysics = Playing ? now : Math.Max(now-tick,lastPhysics+steps*tick);
         foreach (var (m,sim) in simulations)
         {
-            var pose = sampled.TryGetValue(m,out var animated) ? animated : m.Positions();
-            // Sample the whole update, including all solver substeps.
-            if (show.Contains("Angular Momentum") && sim.Display.Count > 0)
-                liveMotion[m] = (new(sim.Display), 60f / steps);
+            if (show.Contains("Angular Momentum") && sim.Display.Count>0)
+                liveMotion[m] = (new(sim.Display),(float)Simulation.TickRate/steps);
             else liveMotion.Remove(m);
-            for (int i=0;i<steps;i++) sim.Step(pose,scene.Frame,1f/60,scene,previewBlend > 0);
+        }
+        if (Playing)
+        {
+            // All layers see the same tick, even if the window missed a redraw.
+            if (playbackTick==steps)
+                foreach (var sim in simulations.Values)
+                    sim.TimelineStep(sim.PrepareFrame(firstFrame),firstFrame,0,scene,false);
+            for (long i=playbackTick-steps+1;i<=playbackTick;i++)
+            {
+                long units=((long)firstFrame*Simulation.TickRate+i*scene.Fps)%
+                    ((scene.End+1L)*Simulation.TickRate);
+                int frame=(int)Math.Min(scene.End,(units+Simulation.TickRate-1)/Simulation.TickRate);
+                int step=(int)(units/scene.Fps);
+                foreach (var sim in simulations.Values)
+                    sim.TimelineStep(sim.PrepareFrame(frame),frame,step,scene,phase:(int)(units%scene.Fps));
+            }
+            foreach (var (m,sim) in simulations)
+                if (sampled.TryGetValue(m,out var pose)) sim.ShowAnimated(pose);
+        }
+        else
+        {
+            const float dt=1f/Simulation.TickRate;
+            for (int i=0;i<steps;i++)
+                foreach (var (m,sim) in simulations)
+                {
+                    var pose=sampled.TryGetValue(m,out var animated) ? animated : m.Positions();
+                    if (sim.Display.Count==0) sim.Step(pose,scene.Frame,dt,scene,advance:false);
+                    sim.Step(pose,scene.Frame,dt,scene);
+                }
         }
         UpdateFrame();
     }
@@ -155,12 +189,8 @@ public partial class MainView
         return block.Rotation;
     }
 
-    System.Numerics.Quaternion LiveRotation(Element block)
-    {
-        foreach (var (owner,sim) in simulations)
-            if (owner.Parts.Any(p => p.Items.Contains(block))) return sim.Rotation(block);
-        return block.Rotation;
-    }
+    System.Numerics.Quaternion LiveRotation(Element block) =>
+        primitiveOwners.TryGetValue(block,out var sim) ? sim.Rotation(block) : block.Rotation;
 
     internal void Hold(Model m, Element n, V position, ulong timestamp)
     {
@@ -187,10 +217,11 @@ public partial class MainView
             foreach (var n in m.Items.Where(e => e.Point))
                 if (n.Position != pose[n.Name]) n.Position = pose[n.Name];
         }
-        if (!scene.Ground) return;
+        if (!scene.Ground || initial==null && edited==null) return;
         var contacts = Contacts(m);
         foreach (var n in m.Items)
-            if (n.Point && contacts.Contains(n.Name) && n.Position.Y < Floor.Height(n))
+            if (n.Point && (n==edited || initial!=null && initial.TryGetValue(n,out var old) && old!=n.Position)
+                && contacts.Contains(n.Name) && n.Position.Y < Floor.Height(n))
                 n.Set("Y", Floor.Height(n));
     }
 
@@ -228,15 +259,16 @@ public partial class MainView
         int last = owner.Parts.SelectMany(p => p.Ragdoll).Where(f => f <= scene.End).DefaultIfEmpty(-1).Max();
         last = Math.Max(last, source.LastFrame);
         if (last < 0 && source.Nodes.Any(n => n.F("Cloth") != 0)) last = scene.End;
-        Formats.Atomic(path, p => Formats.WriteAnimation(source,p,last + 1,frame => BakedPose(owner,cache,frame)));
+        if (source.Layer && source.Primitive is {} block && cache.Blocks.ContainsKey(block.Name))
+            last=scene.End;
+        Formats.Atomic(path, p => Formats.WriteAnimation(source,p,last + 1,frame => BakedPose(owner,cache,frame),
+            frame => source.Primitive is {} item && cache.Blocks.ContainsKey(item.Name)
+                ? cache.Rotation(item.Name,frame,0) : source.RotationAt(frame)));
     }
 
     Dictionary<string,V> BakedPose(Model owner, Simulation.Cache cache, int frame)
     {
         var pose = owner.Positions(frame);
-        if (scene.Ground)
-            foreach (var n in owner.Items.Where(n => n.Point))
-                pose[n.Name] = Floor.Limit(n,pose[n.Name],Contacts(owner));
         return ResolvePose(owner,pose,cache,frame,0);
     }
 
@@ -264,10 +296,6 @@ public partial class MainView
         // The bake already resolved contacts using oriented shapes across all
         // models. Reapplying the static boxes here would move the cached pose.
         else BlockPose(m,pose);
-        if (scene.Ground)
-            foreach (var n in m.Items)
-                if (n.Point && !(cache != null && n.IsBlock) && Contacts(m).Contains(n.Name) && pose[n.Name].Y < Floor.Height(n))
-                    pose[n.Name] = Floor.Limit(n,pose[n.Name],Contacts(m));
         return pose;
     }
 }

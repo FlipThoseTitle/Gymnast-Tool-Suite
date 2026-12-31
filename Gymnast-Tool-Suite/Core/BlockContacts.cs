@@ -6,15 +6,32 @@ namespace Gymnast_Tool_Suite.Core;
 internal sealed class BlockContacts
 {
     readonly Model owner;
+    readonly Dictionary<Model,Dictionary<string,V>> world = [];
+    readonly Dictionary<Model,(V Min,V Max)> bounds = [];
+    readonly Dictionary<Model,float> padding = [];
+    readonly HashSet<Model> unbounded = [];
+    readonly bool ownsBox;
     readonly List<(Model Model, Element Cube)> boxes = [];
-    readonly List<(Model Model, Element Item, string[] Names)> shapes = [];
+    readonly (V Half,float Rise)[] dimensions;
+    readonly record struct Shape(Element Item,string[] Names);
+    readonly Dictionary<Model,List<Shape>> shapes = [];
+    readonly Dictionary<Model,string[]> points = [];
 
     public BlockContacts(SceneData scene, Model owner)
     {
         this.owner = owner;
+        ownsBox = owner.Items.Any(e=>e.IsBlock && Floor.Enabled(e));
         foreach (var model in scene.Models)
         {
+            if (!ownsBox && model!=owner)
+            {
+                foreach (var box in model.Items)
+                    if (box.IsBlock && Floor.Enabled(box)) boxes.Add((model,box));
+                continue;
+            }
             var index = model.Index();
+            points[model]=index.Values.Where(n=>n.Point && !n.IsBlock).Select(n=>n.Name).ToArray();
+            List<Shape> group = [];
             foreach (var item in model.Items)
             {
                 if (item.IsBlock) { if (Floor.Enabled(item)) boxes.Add((model,item)); continue; }
@@ -27,27 +44,61 @@ internal sealed class BlockContacts
                     var link = item;
                     if (item.Type == "Capsule" && (!index.TryGetValue(item["Edge"],out link) || !Floor.Enabled(link))) continue;
                     if (link.Type is not ("Edge" or "Muscle")) continue;
+                    if (item.Type=="Capsule")
+                    {
+                        float radius=Math.Max(item.F("Radius1",3),item.F("Radius2",3));
+                        padding[model]=Math.Max(padding.GetValueOrDefault(model),radius);
+                        if (item.F("Margin1") is <0 or >1 || item.F("Margin2") is <0 or >1) unbounded.Add(model);
+                    }
                     names = [link["End1"],link["End2"]];
                 }
-                if (names.All(name => index.TryGetValue(name,out var n) && n.Point)) shapes.Add((model,item,names));
+                if (names.All(name => index.TryGetValue(name,out var n) && n.Point)) group.Add(new(item,names));
             }
+            if (group.Count>0) shapes[model]=group;
         }
+        dimensions=boxes.Select(b=>(Blocks.Size(b.Cube)*.5f,Blocks.Rise(b.Cube))).ToArray();
     }
 
     public bool Any => boxes.Count != 0;
 
     public void Resolve(Dictionary<string,V> pose, Dictionary<string,V>? before = null,
         Func<string,bool>? mobile = null, Func<Model,Dictionary<string,V>>? other = null,
-        int? translationAxis = null, Func<Element,Quaternion>? rotation = null)
+        int? translationAxis = null, Func<Element,Quaternion>? rotation = null,
+        Func<string,V,V,V>? contact = null)
     {
         if (!Any) return;
-        Dictionary<Model,Dictionary<string,V>> world = new() { [owner] = pose };
+        world.Clear();
+        world[owner] = pose;
         foreach (var (model,_) in boxes)
             if (!world.ContainsKey(model)) world[model] = other?.Invoke(model) ?? model.Positions();
-        if (boxes.Any(b => b.Model == owner))
-            foreach (var (model,_,_) in shapes)
+        if (ownsBox)
+            foreach (var model in shapes.Keys)
                 if (!world.ContainsKey(model)) world[model] = other?.Invoke(model) ?? model.Positions();
 
+        // Broad phase includes both ends of the sweep and the largest capsule.
+        // Extrapolated capsule margins and active edits use the exact tests.
+        bounds.Clear();
+        bool Nearby(Model model,V from,V to,float radius)
+        {
+            if (!shapes.ContainsKey(model)) return false;
+            if (rotation==null || translationAxis.HasValue || unbounded.Contains(model)) return true;
+            if (!bounds.TryGetValue(model,out var range))
+            {
+                V lo=new(float.MaxValue), hi=new(float.MinValue);
+                foreach (var name in points[model])
+                {
+                    var p=world[model][name];
+                    var start=Old(model,name);
+                    lo=V.Min(lo,V.Min(p,start)); hi=V.Max(hi,V.Max(p,start));
+                }
+                var pad=new V(padding.GetValueOrDefault(model));
+                bounds[model]=range=(lo-pad,hi+pad);
+            }
+            var r=new V(radius);
+            V loBox=V.Min(from,to)-r, hiBox=V.Max(from,to)+r;
+            return loBox.X<=range.Max.X && loBox.Y<=range.Max.Y && loBox.Z<=range.Max.Z &&
+                   hiBox.X>=range.Min.X && hiBox.Y>=range.Min.Y && hiBox.Z>=range.Min.Z;
+        }
         V Old(Model m,string name) => m == owner && before != null ? before.GetValueOrDefault(name,pose[name]) : world[m][name];
         bool Moves(Model m,string name) => m == owner && (mobile == null || mobile(name));
         // A label drag has one degree of freedom. Move all selected points
@@ -68,23 +119,30 @@ internal sealed class BlockContacts
             for (int i=0;i<boxes.Count;i++)
             {
                 var (m,cube) = boxes[i];
-                var half = Blocks.Size(cube)*.5f;
-                float rise = Blocks.Rise(cube);
+                // Live and bake caches last until the next edit. Gizmo drags
+                // can still resize a shape between two calls to Resolve.
+                var (half,rise) = rotation==null ? (Blocks.Size(cube)*.5f,Blocks.Rise(cube)) : dimensions[i];
                 bool moveBox = Moves(m,cube.Name);
+
                 var orientation = rotation?.Invoke(cube) ?? cube.Rotation;
                 var inverse = Quaternion.Conjugate(orientation);
-                for (int j=i+1;j<boxes.Count;j++)
+                for (int j=i+1;ownsBox && j<boxes.Count;j++)
                 {
                     var (target,box) = boxes[j];
                     bool moveOther = Moves(target,box.Name);
                     if (!moveBox && !moveOther) continue;
                     now[0] = world[target][box.Name]-world[m][cube.Name];
                     last[0] = Old(target,box.Name)-Old(m,cube.Name);
+                    var (otherHalf,otherRise)=rotation==null ? (Blocks.Size(box)*.5f,Blocks.Rise(box)) : dimensions[j];
+                    V travel=now[0]-last[0];
+                    float t=travel.LengthSquared()>0 ? Math.Clamp(-V.Dot(last[0],travel)/travel.LengthSquared(),0,1) : 0;
+                    float reach=half.Length()+otherHalf.Length();
+                    if ((last[0]+travel*t).LengthSquared()>reach*reach) continue;
                     var relative = inverse*(rotation?.Invoke(box) ?? box.Rotation);
                     last[0] = V.Transform(last[0],inverse);
                     now[0] = V.Transform(now[0],inverse);
-                    V push = V.Transform(Contact(last[..1],now[..1],half,rise,Blocks.Size(box)*.5f,
-                        Blocks.Rise(box),relative:relative),orientation);
+                    V push = V.Transform(Contact(last[..1],now[..1],half,rise,otherHalf,
+                        otherRise,relative:relative),orientation);
                     if (push == default) continue;
                     if (group != null)
                     {
@@ -96,40 +154,50 @@ internal sealed class BlockContacts
                     if (moveOther) pose[box.Name] += push;
                     if (moveBox) pose[cube.Name] -= push;
                 }
-                foreach (var (target,item,names) in shapes)
+                foreach (var (target,items) in shapes)
                 {
                     if (!moveBox && target != owner) continue;
-                    bool movable = false;
-                    for (int k=0;k<names.Length;k++)
+                    if (!Nearby(target,Old(m,cube.Name),world[m][cube.Name],half.Length())) continue;
+                    foreach (var (item,names) in items)
                     {
-                        now[k] = V.Transform(world[target][names[k]]-world[m][cube.Name],inverse);
-                        last[k] = V.Transform(Old(target,names[k])-Old(m,cube.Name),inverse);
-                        movable |= Moves(target,names[k]);
+                        bool movable = false;
+                        for (int k=0;k<names.Length;k++)
+                        {
+                            now[k] = V.Transform(world[target][names[k]]-world[m][cube.Name],inverse);
+                            last[k] = V.Transform(Old(target,names[k])-Old(m,cube.Name),inverse);
+                            movable |= Moves(target,names[k]);
+                        }
+                        if (!movable && !moveBox) continue;
+                        float radius = 0;
+                        if (item.Type == "Capsule")
+                        {
+                            float r = item.F("Radius1",3);
+                            radius = Math.Max(r,item.F("Radius2",r));
+                            Trim(last,item); Trim(now,item);
+                        }
+                        V push = V.Transform(Contact(last[..names.Length],now[..names.Length],half,rise,radius:radius),orientation);
+                        if (push == default) continue;
+                        if (group != null)
+                        {
+                            if (moveBox != movable) { ShiftGroup(moveBox ? -push : push); changed = true; }
+                            continue;
+                        }
+                        changed = true;
+                        if (moveBox && movable) push *= .5f;
+                        if (moveBox) pose[cube.Name] -= push;
+                        if (movable) bounds.Remove(target);
+                        if (movable)
+                            foreach (string name in names)
+                                if (Moves(target,name))
+                                {
+                                    V point = pose[name]+push;
+                                    pose[name] = contact?.Invoke(name,point,push) ?? point;
+                                }
                     }
-                    if (!movable && !moveBox) continue;
-                    float radius = 0;
-                    if (item.Type == "Capsule")
-                    {
-                        float r = item.F("Radius1",3);
-                        radius = Math.Max(r,item.F("Radius2",r));
-                        Trim(last,item); Trim(now,item);
-                    }
-                    V push = V.Transform(Contact(last[..names.Length],now[..names.Length],half,rise,radius:radius),orientation);
-                    if (push == default) continue;
-                    if (group != null)
-                    {
-                        if (moveBox != movable) { ShiftGroup(moveBox ? -push : push); changed = true; }
-                        continue;
-                    }
-                    changed = true;
-                    if (moveBox && movable) push *= .5f;
-                    if (moveBox) pose[cube.Name] -= push;
-                    if (movable)
-                        foreach (string name in names)
-                            if (Moves(target,name)) pose[name] += push;
                 }
             }
             if (!changed) break;
+            bounds.Clear();
         }
     }
 

@@ -23,13 +23,13 @@ internal static class Hints
             "Move" => ("Move (W)", "Drag an arrow to move along one axis. Drag the center to move freely."),
             "Rotate" => ("Rotate (E)", "Drag a ring to turn around one axis. Drag inside the circle to turn freely."),
             "Scale" => ("Scale (R)", "Drag an axis handle to resize in one direction. Drag the center to resize evenly."),
-            "Node" => ("Add a node", "Click in the scene to place a point you can move and connect."),
-            "Edge" => ("Draw edges", "Click two nodes to connect them. Click more nodes to continue the chain. Press Esc to finish."),
-            "Muscle" => ("Draw muscles", "Click two nodes to help keep them a set distance apart during physics. Press Esc to finish."),
-            "Triangle tool" => ("Draw a triangle", "Click three existing nodes to make a face. To place a new triangle in empty space, use Create Triangle in the Create menu."),
-            "Capsule tool" => ("Add a capsule", "Hover over an edge to preview the shape, then click to place it. You can use the same edge again."),
-            "Cube" or "Create Cube" => ("Add a cube", "Click in the scene to place a solid block. To make it fall, turn off Fixed in Attributes and turn on physics."),
-            "Trapezoid" or "Create Trapezoid" => ("Add a trapezoid", "Click to place a ramp. Hold Ctrl while scaling to change its slope. To let it fall, turn off Fixed and turn on physics."),
+            "Node" => ("Add a node (1)", "Click in the scene to place a point you can move and connect."),
+            "Edge" => ("Draw edges (2)", "Click two nodes to connect them. Click more nodes to continue the chain. Press Esc to finish."),
+            "Muscle" => ("Draw muscles (3)", "Click two nodes to help keep them a set distance apart during physics. Press Esc to finish."),
+            "Triangle tool" => ("Draw a triangle (5)", "Click three existing nodes to make a face. To place a new triangle in empty space, use Create Triangle in the Create menu."),
+            "Capsule tool" => ("Add a capsule (4)", "Hover over an edge to preview the shape, then click to place it. You can use the same edge again."),
+            "Cube" or "Create Cube" => ("Add a cube (6)", "Click in the scene to place a solid block. To make it fall, turn off Fixed in Attributes and turn on physics."),
+            "Trapezoid" or "Create Trapezoid" => ("Add a trapezoid (7)", "Click to place a ramp. Hold Ctrl while scaling to change its slope. To let it fall, turn off Fixed and turn on physics."),
             "Nodes" => ("Show nodes","Show or hide the points you use to pose the model."),
             "Edges" => ("Show edges","Show or hide the links that connect nodes."),
             "Muscles" => ("Show muscles","Show or hide the links that help limit joint movement."),
@@ -62,12 +62,15 @@ internal static class Hints
             "Create Edges" => ("Connect nodes in order", "Select two or more nodes to join them in a chain. With fewer selected, click to place a new edge."),
             "Create Muscle" => ("Create a muscle", "Select two nodes to link them. On a chain, each muscle spans one joint. With fewer than two nodes, click to place a new pair."),
             "Create Triangle" => ("Create triangles", "Select three nodes for one face. More nodes create a face for every group of three. With fewer, click to place a complete triangle."),
+            "Create Tetrahedron" => ("Create a tetrahedron", "Click to place four nodes joined by six edges. Choose Create MacroNode next to attach a point to all four."),
             "Create Capsule" => ("Create capsules", "Add one per selected edge or muscle. Select two nodes to use or create an edge, or click to place a new capsule."),
             "Connect All Edges" or "Connect All Muscles" => (name, "Connect every pair of selected nodes that has no link yet. This can make joints too stiff to bend."),
             "Generate Automatic Muscles…" => ("Preview automatic muscles", "Suggest muscles from the existing edges. Adjust how freely joints bend before you apply the changes."),
             "Generate Skeleton Muscles" => ("Add standard muscles", "Add missing links to the active XML using the 70-pair Vector and Shadow Fight 2 pattern. Node names must match."),
             _ => (name,"")
         };
+        int displayIndex = Array.IndexOf(MainView.displayTools,name);
+        if (displayIndex >= 0) title += $" (Shift+{displayIndex+1})";
         Set(control,title,detail);
         ToolTip.SetShowOnDisabled(control,true);
     }

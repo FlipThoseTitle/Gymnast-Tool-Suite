@@ -75,7 +75,7 @@ public partial class MainView
 
         var origin = location.GetValueOrDefault();
         if (scene.Ground) origin.Y = Math.Max(type == "Capsule" ? 4 : 0, origin.Y);
-        var created = Creation.Build(model, type, connect ? nodes : [], links, origin, right, up, mode);
+        var created = Creation.Build(model, type, connect ? nodes : [], links, origin, right, up, mode, scene.Ground);
         tool = "Select";
         show.Add(type switch { "Edge" => "Edges", "Muscle" => "Muscles",
             "CenterOfMass" => "Center of Mass", "Triangle" or "Capsule" => type, _ => "Nodes" });
@@ -85,7 +85,9 @@ public partial class MainView
         part = XmlTarget();
         part.Items.AddRange(created);
         if (created.Any(e => e.Type == "Node")) show.Add("Nodes");
-        selected = [.. created.Where(e => e.Type == type)];
+        if (type == "Tetrahedron") show.Add("Edges");
+        string selectType = type == "Tetrahedron" ? "Node" : type;
+        selected = [.. created.Where(e => e.Type == selectType)];
         if (type == "MacroNode") model.Apply();
         Refresh();
     }

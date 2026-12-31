@@ -36,13 +36,22 @@ public class Element
         name.Equals("Iterations", StringComparison.OrdinalIgnoreCase) ||
         name.Equals("Force", StringComparison.OrdinalIgnoreCase) ||
         name.Equals("Selectable", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("Weak", StringComparison.OrdinalIgnoreCase) ||
         name.Equals("DoubleSided", StringComparison.OrdinalIgnoreCase) ||
         Type == "Triangle" && name.Equals("Shading", StringComparison.OrdinalIgnoreCase) ||
         name is "MC" or "PinFixed" or "Passive" or "WithSign" or "Tension" or "MinLength" or "MaxLength" ||
         name.StartsWith("SubNode",StringComparison.Ordinal);
-    public void RemoveObsoleteAttributes()
+    public void SetCloth(bool enabled)
+    {
+        this["Cloth"] = enabled ? "1" : "0";
+        if (enabled) A.TryAdd("Attenuation", "0");
+        else A.Remove("Attenuation");
+    }
+    public void NormalizeAttributes()
     {
         foreach (var key in A.Keys.Where(ObsoleteAttribute).ToArray()) A.Remove(key);
+        if (bool.TryParse(this["Cloth"], out bool cloth)) this["Cloth"] = cloth ? "1" : "0";
+        if (this["Cloth"] == "1") SetCloth(true);
     }
     public static bool Reference(string k) => k is "Edge" or "Node" or "End1" or "End2" or "Node1" or "Node2" or "Node3" || k.StartsWith("ChildNode");
     // An editor-only remainder keeps a dragged point movable when its children
@@ -442,7 +451,7 @@ public class SceneData
         if (!text.Contains("\"Models\"") || s.Models.Count == 0 || s.End < 0 || s.Fps is < 1 or > 240) throw new InvalidDataException("Invalid GTS scene.");
         foreach (var m in s.Models)
         {
-            foreach (var item in m.Items) item.RemoveObsoleteAttributes();
+            foreach (var item in m.Items) item.NormalizeAttributes();
             // Older scenes stored primitives inside the active XML.
             foreach (var source in m.Parts.ToArray())
                 foreach (var block in source.Items.Where(e => e.IsBlock).ToArray())

@@ -63,10 +63,6 @@ public partial class MainView
                     var sample = m.Positions(frame);
                     if (predictions.TryGetValue(m, out var cache)) cache.Read(frame, sample);
                     BlockPose(m, sample);
-                    if (scene.Ground)
-                        foreach (var node in items.Values)
-                            if (node.Type == "Node" && sample[node.Name].Y < 0)
-                                sample[node.Name] = Floor.Limit(node, sample[node.Name], Contacts(m));
                     return sample;
                 }
                 // Central differences also work when scrubbing backwards or jumping to a frame.

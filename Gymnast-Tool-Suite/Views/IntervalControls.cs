@@ -8,7 +8,7 @@ public partial class MainView
         Width = 150, Height = 24, MinHeight = 0, Padding = new(6,0),
         VerticalContentAlignment = VerticalAlignment.Center
     };
-    readonly Button ragdollButton = new() { Name = "RagdollInterval" };
+    readonly Button ragdollButton = new() { Name = "RagdollInterval", Background = Brushes.Transparent };
     bool syncingInterval;
 
     void InitializeIntervalControls()
@@ -85,7 +85,6 @@ public partial class MainView
             bool all = AllRagdoll();
             bool some = !all && interval.Any(part.Ragdoll.Contains);
             ragdollButton.IsEnabled = part.Nodes.Any();
-            ragdollButton.Background = all ? Brushes.DarkOrange : some ? Brush.Parse("#FFE0AB") : Brushes.Transparent;
             Hints.Set(interpolationField,"Motion between keyframes",spans.Length == 0
                 ? "Add two keyframes, then click between them to choose how the pose changes."
                 : "Step holds the first pose. Linear moves at a steady speed. Bézier smooths the motion. Fixed lets you edit each frame separately.");

@@ -2,127 +2,141 @@ using System.Numerics;
 
 namespace Gymnast_Tool_Suite.Core;
 
-// Shared by live and precomputed physics. Authored XML stays unchanged.
+// Editor adapter for an XML cage. Only the eight points carry motion.
+// Recover the gizmo transform from opposite faces after each XML solve.
 internal sealed class LiveBlock
 {
-    readonly V[] corners;
-    readonly V offset, inverseInertia;
-    V center, velocity, spin, grip, target;
-    bool held;
+    readonly V[] local = new V[8], current = new V[8], previous = new V[8];
+    readonly Simulation.Link[] links;
+    readonly V size, offset;
+    readonly float rise;
+    readonly float[] weights = new float[8];
     readonly bool collisible;
-    internal Quaternion Rotation { get; private set; } = Quaternion.Identity;
-    internal V Origin => center - V.Transform(offset,Rotation);
+    bool held;
+    V target;
+    internal Quaternion Rotation { get; private set; }
+    internal V Origin { get; private set; }
 
     internal LiveBlock(Element block, BlockTransform? start = null)
     {
-        collisible = Floor.Enabled(block);
-        V size = V.Max(new V(.01f),Blocks.Size(block));
-        float rise = Blocks.Rise(block), h = Math.Max(.005f,size.Y-rise*.5f);
-        // Centroid of a uniform prism whose roof height varies linearly in X.
-        offset = new(size.X*rise/(12*h), (h*h+rise*rise/12)/(2*h)-size.Y*.5f,0);
-        Rotation = start?.Rotation ?? block.Rotation;
-        center = (start?.Position ?? block.Position)+V.Transform(offset,Rotation);
-        corners = Enumerable.Range(0,8).Select(i => Blocks.Corner(i,size,rise)-offset).ToArray();
-        // Unit mass, using the mean height for the wedge's inertia.
-        float x = size.X*size.X, y = h*h, z = size.Z*size.Z;
-        inverseInertia = new(12/(y+z),12/(x+z),12/(x+y));
+        var mesh = Blocks.Geometry(block,[]);
+        var nodes = mesh.Nodes.ToArray();
+        collisible = Floor.Enabled(nodes[0]);
+        size = Blocks.Size(block);
+        rise = Blocks.Rise(block);
+        for (int i=0;i<8;i++) local[i] = Blocks.Corner(i,size,rise);
+        offset = new(0,-rise*.25f,0);
+        var ids = nodes.Select((n,i)=>(n.Name,i)).ToDictionary(t=>t.Name,t=>t.i);
+        links = mesh.Items.Where(e=>e.Type=="Edge").Select(e=>
+        {
+            int a=ids[e["End1"]], b=ids[e["End2"]];
+            var delta=local[b]-local[a];
+            return new Simulation.Link(a,b,e.F("Length"),.5f,delta.LengthSquared()>1e-12f ? V.Normalize(delta) : V.UnitX);
+        }).ToArray();
+        Align(start?.Position ?? block.Position,start?.Rotation ?? block.Rotation);
     }
 
     internal void Align(V position, Quaternion rotation)
     {
-        Rotation = rotation;
-        center = position+V.Transform(offset,Rotation);
+        Origin=position;
+        Rotation=rotation;
+        for (int i=0;i<8;i++)
+        {
+            V motion=current[i]-previous[i];
+            current[i]=position+V.Transform(local[i],rotation);
+            previous[i]=current[i]-motion;
+        }
     }
 
     internal void Grab(V point)
     {
-        if (!held) grip = V.Transform(point-center,Quaternion.Conjugate(Rotation));
-        held = true;
-        target = point;
+        if (!held)
+        {
+            V p=V.Transform(point-Origin,Quaternion.Conjugate(Rotation))+size*.5f;
+            float x=Math.Clamp(p.X/size.X,0,1), z=Math.Clamp(p.Z/size.Z,0,1);
+            float y=Math.Clamp(p.Y/Math.Max(.001f,size.Y-rise*(1-x)),0,1);
+            float sum=0;
+            for (int i=0;i<8;i++)
+            {
+                weights[i]=((i&1)==0?1-x:x)*((i&2)==0?1-y:y)*((i&4)==0?1-z:z);
+                sum+=weights[i]*weights[i];
+            }
+            inverseWeight=1/sum;
+        }
+        held=true;
+        target=point;
     }
-    internal void Release() => held = false;
+    float inverseWeight;
+    internal void Release() => held=false;
 
-    V Angular(V torque) => V.Transform(V.Transform(torque,Quaternion.Conjugate(Rotation))*inverseInertia,Rotation);
-    V Speed(V r) => velocity+V.Cross(spin,r);
-    float EffectiveMass(V r,V axis)
+    void Fit()
     {
-        V cross = V.Cross(r,axis);
-        return 1/(1+V.Dot(cross,Angular(cross)));
-    }
-    void Apply(V r,V impulse)
-    {
-        velocity += impulse;
-        spin += Angular(V.Cross(r,impulse));
-    }
-    void Contact(V r,V normal)
-    {
-        float approach = V.Dot(Speed(r),normal);
-        if (approach >= 0) return;
-        float impulse = -approach*EffectiveMass(r,normal);
-        Apply(r,normal*impulse);
-        V motion = Speed(r);
-        V slip = motion-normal*V.Dot(motion,normal);
-        float speed = slip.Length();
-        if (speed < .0001f) return;
-        V tangent = slip/speed;
-        Apply(r,-tangent*Math.Min(.65f*impulse,speed*EffectiveMass(r,tangent)));
+        V mean=default, up=default, forward=default;
+        for (int i=0;i<8;i++)
+        {
+            mean+=current[i];
+            if ((i&2)!=0) up+=current[i]-current[i^2];
+            if ((i&4)!=0) forward+=current[i]-current[i^4];
+        }
+        var right=V.Cross(up,forward);
+        if (right.LengthSquared()>1e-12f && up.LengthSquared()>1e-12f)
+        {
+            right=V.Normalize(right);
+            up=V.Normalize(up);
+            forward=V.Cross(right,up);
+            Rotation=Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(new(
+                right.X,right.Y,right.Z,0, up.X,up.Y,up.Z,0,
+                forward.X,forward.Y,forward.Z,0, 0,0,0,1)));
+        }
+        Origin=mean/8-V.Transform(offset,Rotation);
     }
 
     internal void Correct(V origin,V push)
     {
-        center = origin+V.Transform(offset,Rotation);
-        if (push.LengthSquared()<1e-9f) return;
-        var normal = V.Normalize(push);
-        float min = float.MaxValue;
-        foreach (var corner in corners) min = Math.Min(min,V.Dot(V.Transform(corner,Rotation),normal));
-        foreach (var corner in corners)
+        if (push.LengthSquared()<1e-12f) return;
+        // A platform corrects the contact, not the whole body's velocity.
+        var normal=V.Normalize(push);
+        float min=float.MaxValue;
+        for (int i=0;i<8;i++) min=Math.Min(min,V.Dot(current[i],normal));
+        for (int i=0;i<8;i++)
         {
-            var r = V.Transform(corner,Rotation);
-            if (V.Dot(r,normal)<=min+.02f) Contact(r,normal);
+            current[i]+=push;
+            if (V.Dot(current[i]-push,normal)<=min+.02f)
+                current[i]=Floor.Platform(current[i],ref previous[i],push);
+            else previous[i]+=push;
         }
+        Fit();
+        Origin=origin;
     }
 
     internal void KeepAboveGround()
     {
-        foreach (var corner in corners) center.Y = Math.Max(center.Y,-V.Transform(corner,Rotation).Y);
+        if (!collisible) return;
+        float lift=0;
+        foreach (var corner in local) lift=Math.Max(lift,-Origin.Y-V.Transform(corner,Rotation).Y);
+        Origin+=V.UnitY*lift;
     }
 
     internal void Step(float dt,SceneData scene)
     {
-        int steps = Math.Clamp((int)MathF.Ceiling(dt*180),1,16);
-        float h = dt/steps;
-        for (int step=0;step<steps;step++)
+        V gravity=V.UnitY*(scene.Gravity*dt*dt);
+        for (int i=0;i<8;i++)
         {
-            velocity.Y -= scene.Gravity*h;
-            velocity *= MathF.Exp(-(held ? 3f : .25f)*h);
-            spin *= MathF.Exp(-(held ? 4f : .5f)*h);
-            V arm = V.Transform(grip,Rotation);
-            V goal = V.Clamp((target-center-arm)*35,new V(-1200),new V(1200));
-            for (int pass=0;pass<8;pass++)
-            {
-                if (held)
-                    for (int j=0;j<3;j++)
-                    {
-                        V axis = j==0 ? V.UnitX : j==1 ? V.UnitY : V.UnitZ;
-                        Apply(arm,axis*((goal[j]-Speed(arm)[j])*EffectiveMass(arm,axis)));
-                    }
-                if (scene.Ground && collisible)
-                    for (int i=0;i<8;i++)
-                    {
-                        var r = V.Transform(corners[pass%2==0 ? i : 7-i],Rotation);
-                        if (center.Y+r.Y<=.015f) Contact(r,V.UnitY);
-                    }
-            }
-            center += velocity*h;
-            float rate = spin.Length();
-            if (rate > .00001f)
-            {
-                V axis = spin/rate;
-                rate = Math.Min(rate,35);
-                spin = axis*rate;
-                Rotation = Quaternion.Normalize(Quaternion.CreateFromAxisAngle(axis,rate*h)*Rotation);
-            }
-            if (scene.Ground && collisible) KeepAboveGround();
+            V last=current[i];
+            current[i]+=last-previous[i]-gravity;
+            previous[i]=last;
         }
+        if (held)
+        {
+            V grip=default;
+            for (int i=0;i<8;i++) grip+=weights[i]*current[i];
+            V correction=V.Clamp(target-grip,new V(-30),new V(30))*inverseWeight;
+            for (int i=0;i<8;i++) current[i]+=weights[i]*correction;
+        }
+        foreach (var link in links) link.Solve(current);
+        if (scene.Ground && collisible)
+            for (int i=0;i<8;i++) Floor.Contact(ref current[i],ref previous[i]);
+        Fit();
+        if (scene.Ground && collisible) KeepAboveGround();
     }
 }

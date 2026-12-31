@@ -8,6 +8,7 @@ public partial class MainView
     readonly Dictionary<string, Button> buttons = [];
     readonly Dictionary<string, MenuItem> checks = [];
     static readonly string[] modes = ["Select", "Move", "Rotate", "Scale", "Node", "Edge", "Muscle", "Capsule tool", "Triangle tool", "Cube", "Trapezoid"];
+    internal static readonly string[] displayTools = ["Center of Mass", "Trajectory Path", "Angular Momentum", "Grid", "Origin Axis", "Silhouette Mode", "Shadow"];
     static readonly string[] skins = ["Onion off", "Previous frames", "Previous and next", "Continuous"];
     static readonly string[] layouts = ["1 Window", "2 Windows", "4 Windows"];
     static readonly string[] filters = ["Free selection", "Nodes only", "Edges only", "Figures only"];
@@ -43,6 +44,7 @@ public partial class MainView
             "Create" => "M8 1V15M1 8H15",
             "Create Cube" => "M1 4L8 1 15 4V12L8 15 1 12Z M1 4L8 7 15 4M8 7V15",
             "Create Trapezoid" => "M1 9L11 4V14H1Z M1 9L5 6 15 1V11L11 14M11 4L15 1",
+            "Create Tetrahedron" => "M1 14L8 2L15 14ZM1 14L8 10L15 14M8 10V2",
             "Create Triangle" => "M1 14L8 2 15 14Z",
             "Create Capsule" => "M2 10L10 2A3 3 0 0 1 14 6L6 14A3 3 0 0 1 2 10Z",
             "Create Muscle" or "Connect All Muscles" or "Generate Skeleton Muscles" => "M2 2H14V14H2Z M2 2L14 14M2 14L14 2",
@@ -91,7 +93,7 @@ public partial class MainView
         Menus.Items.Add(Menu("File", "New Scene", "Open…", "-", "Save", "Save as…", "-", Menu("Import", "Model…", "Add Into Model…", "Animation…"), Menu("Export", Menu("Model", "XML", "Active XML only", "OBJ", "FBX"), Menu("Animation", "Bin", "Bytes")), "-", "Quit"));
         Menus.Items.Add(Menu("Edit", "Undo", "Redo", "-", "Cut", "Copy", "Paste", "Delete", "Duplicate", "Select All", "Toggle visibility", "-", "Preferences…"));
         Menus.Items.Add(Menu("Create", "Create Cube", "Create Trapezoid", "-", "Create Node", "Create MacroNode",
-            "Create Center Of Mass", "Create Edges", "Create Muscle", "Create Triangle", "Create Capsule",
+            "Create Center Of Mass", "Create Edges", "Create Muscle", "Create Triangle", "Create Capsule", "Create Tetrahedron",
             "-", "Connect All Edges", "Connect All Muscles",
             "-", "Generate Skeleton Muscles", "Generate Automatic Muscles…"));
         Menus.Items.Add(Menu("Window", layouts)); Menus.Items.Add(Menu("Display", toggles)); Menus.Items.Add(Menu("Mode", filters));
@@ -102,7 +104,7 @@ public partial class MainView
     static Border Divider() => new() { Width = 1, Height = 22, Background = Brush.Parse("#888888"), Margin = new(3, 0) };
     void Toolbar()
     {
-        string[] names = [.. modes.Take(4), "-", .. modes.Skip(4), "-", "Center of Mass", "Trajectory Path", "Angular Momentum", "Grid", "Origin Axis", "Silhouette Mode", "Shadow", "-", .. layouts, "Show Control", "-", .. skins, "-", .. filters, "-", "Follow"];
+        string[] names = [.. modes.Take(4), "-", .. modes.Skip(4), "-", .. displayTools, "-", .. layouts, "Show Control", "-", .. skins, "-", .. filters, "-", "Follow"];
         string[] icons = [
         "M3 2L8 20 11 13 18 10Z","M11 1V21M1 11H21M7 5L11 1 15 5M7 17L11 21 15 17M5 7L1 11 5 15M17 7L21 11 17 15",
         "M18 7A8 8 0 1 0 19 14M12 7H18V1","M3 12V19H10V12Z M11 11L20 2H13M20 2V9",
@@ -157,8 +159,34 @@ public partial class MainView
             if (n == "Center of Mass") { Dot(4, 4); Dot(18, 4); Dot(4, 18); Dot(18, 18); }
             if (n == "Trajectory Path") { Dot(4, 19); Dot(11, 5); Dot(18, 19); }
             if (n == "Follow") Dot(11, 11, solid: true);
-            int count = Array.IndexOf(skins, n) + 1;
-            if (count > 0) { for (int j = 0; j < count; j++) Dot(11 + (j - (count - 1) * .5) * 5, 11, count == 3 && j != 1 ? .3 : count == 3 ? 1 : (j + 1d) / count, true); }
+            void PoseDot(double offset, double opacity = 1)
+            {
+                var dot = new Ellipse { Width = 10, Height = 10, Fill = ink, Opacity = opacity };
+                Canvas.SetLeft(dot, 6 + offset);
+                Canvas.SetTop(dot, 6 - offset);
+                icon.Children.Add(dot);
+            }
+            switch (n)
+            {
+                case "Onion off":
+                    PoseDot(0);
+                    break;
+                case "Previous frames":
+                    PoseDot(-3, .32);
+                    PoseDot(3);
+                    break;
+                case "Previous and next":
+                    PoseDot(-5, .32);
+                    PoseDot(5, .32);
+                    PoseDot(0);
+                    break;
+                case "Continuous":
+                    PoseDot(-6, .18);
+                    PoseDot(-2, .28);
+                    PoseDot(2, .4);
+                    PoseDot(6);
+                    break;
+            }
             var b = Btn("", () => Run(n)); b.Content = new Viewbox { Width = 17, Height = 17, Child = icon }; b.Padding = new(3);
             Hints.Tool(b,n);
             Avalonia.Automation.AutomationProperties.SetName(b,n);

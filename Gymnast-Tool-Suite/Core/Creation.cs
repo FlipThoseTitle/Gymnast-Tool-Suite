@@ -52,8 +52,23 @@ internal static class Creation
         }
     }
 
+    // Project three perpendicular arms into the view so all four handles
+    // are distinct even in an orthographic view. Match the weapon rig lengths.
+    internal static V[] TetrahedronPoints(V origin, V right, V up, bool ground)
+    {
+        if (right == default || up == default) { right = V.UnitX; up = V.UnitY; }
+        V depth = V.Cross(right,up)/MathF.Sqrt(3);
+        V horizontal = right/MathF.Sqrt(6), vertical = up/MathF.Sqrt(2);
+        V[] points = [100*(2*horizontal+depth), V.Zero,
+            50*(-horizontal+vertical+depth), 50*(-horizontal-vertical+depth)];
+        V shift = origin-(points[0]+points[2]+points[3])/4;
+        if (ground) shift.Y = Math.Max(shift.Y,-points.Min(p => p.Y));
+        for (int i=0;i<points.Length;i++) points[i] += shift;
+        return points;
+    }
+
     internal static List<Element> Build(Model model, string type, Element[] nodes, Element[] links,
-        V origin, V right, V up, ConnectionMode mode = ConnectionMode.Chain)
+        V origin, V right, V up, ConnectionMode mode = ConnectionMode.Chain, bool ground = false)
     {
         var names = model.Index().Keys.ToHashSet();
         Dictionary<string,int> counters = [];
@@ -88,6 +103,13 @@ internal static class Creation
             cap["Edge"] = link.Name;
             cap["Radius1"] = cap["Radius2"] = "4";
             cap["Margin1"] = cap["Margin2"] = "0";
+        }
+        if (type == "Tetrahedron")
+        {
+            var corners = TetrahedronPoints(origin,right,up,ground).Select(p => Add("Node",p)).ToArray();
+            for (int i=0;i<corners.Length;i++)
+                for (int j=0;j<i;j++) Link("Edge",corners[i],corners[j]);
+            return result;
         }
         if (type is "Node" or "MacroNode" or "CenterOfMass")
         {
