@@ -64,8 +64,8 @@
       </Grid>
       <Border Height="1" Background="#CBD3DF" Margin="0,2"/>
       <TextBlock Text="Animation" FontWeight="SemiBold" Foreground="#254775"/>
-      <CheckBox Name="SmoothOption" Content="Smooth interpolation" MinHeight="22" ToolTip.Tip="Preview two intermediate samples per frame, up to 60 fps. Keys stay unchanged."/>
-      <CheckBox Name="GroundOption" Content="Ground collision" MinHeight="22" ToolTip.Tip="Keep collidable points and blocks above Y = 0. Lift imported poses together."/>
+      <CheckBox Name="SmoothOption" Content="Smooth interpolation" MinHeight="22"/>
+      <CheckBox Name="GroundOption" Content="Ground collision" MinHeight="22"/>
      </StackPanel>
     </ScrollViewer>
     <GridSplitter Grid.Row="2" Background="#EDEDED"/>
@@ -73,7 +73,7 @@
     <Grid Grid.Row="4" ColumnDefinitions="*,24" Margin="1,1">
      <TextBox Name="Search" Background="White"/>
      <TextBlock Name="SearchHint" Text="Filter by name or type" Margin="6,0,0,0" Foreground="#515151" VerticalAlignment="Center" IsHitTestVisible="False"/>
-     <Button Grid.Column="1" Name="ClearSearch" Content="×" ToolTip.Tip="Clear filter"/>
+     <Button Grid.Column="1" Name="ClearSearch" Content="×"/>
     </Grid>
     <ScrollViewer Grid.Row="5" BorderBrush="#888888" BorderThickness="1" Name="TreeScroll" Background="White" HorizontalScrollBarVisibility="Disabled"><StackPanel Name="Tree" Margin="1"/></ScrollViewer>
    </Grid>
@@ -83,7 +83,7 @@
    <StackPanel Name="Transport" Orientation="Horizontal" Spacing="4" Margin="4,0" VerticalAlignment="Center"/>
    <ScrollViewer Name="Roll" Grid.Row="1" HorizontalScrollBarVisibility="Auto" Background="#EEEEEE"/>
    <Button Name="AddLayer" Grid.Row="1" HorizontalAlignment="Left" VerticalAlignment="Top"
-           Margin="151,3,0,0" Width="23" Height="22" Padding="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTip.Tip="Add selected source to timeline">
+           Margin="151,3,0,0" Width="23" Height="22" Padding="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
     <Path Data="M0 6H12M6 0V12" Stroke="Black" StrokeThickness="1.6"/>
    </Button>
   </Grid>

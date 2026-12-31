@@ -42,23 +42,38 @@
       <TextBlock Classes="title" Text="Scene playback"/>
       <Grid ColumnDefinitions="*,80,32">
         <TextBlock VerticalAlignment="Center" Text="Scene frame rate"/>
-        <TextBox Name="Speed" Grid.Column="1" ToolTip.Tip="Scene rate from 1 to 240 fps. The editor previews up to 60 frames per second."/>
+        <TextBox Name="Speed" Grid.Column="1"/>
         <TextBlock Grid.Column="2" VerticalAlignment="Center" Margin="7,0,0,0" Text="fps"/>
       </Grid>
-      <TextBlock Foreground="#505050" Text="Editor preview is capped at 60 fps."/>
+      <Border Height="1" Background="#C2C8D0"/>
+      <TextBlock Classes="title" Text="Animation import"/>
+      <Grid ColumnDefinitions="*,190" RowDefinitions="Auto,Auto" RowSpacing="7">
+        <TextBlock VerticalAlignment="Center" Text="Import mode"/>
+        <ComboBox Name="ModePicker" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="1">
+          <ComboBoxItem Content="Original"/>
+          <ComboBoxItem Content="Unbake"/>
+          <ComboBoxItem Content="Full Unbake"/>
+        </ComboBox>
+        <TextBlock Grid.Row="1" VerticalAlignment="Center" Text="Accuracy"/>
+        <ComboBox Name="AccuracyPicker" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="1">
+          <ComboBoxItem Content="High (10 cm)"/>
+          <ComboBoxItem Content="Balanced (15 cm)"/>
+          <ComboBoxItem Content="Flexible (20 cm)"/>
+        </ComboBox>
+      </Grid>
       <Border Height="1" Background="#C2C8D0"/>
       <TextBlock Classes="title" Text="Shadow direction"/>
       <TextBlock Text="Drag the light on the sphere." Foreground="#414C5A"/>
       <Grid ColumnDefinitions="108,*,80,32" RowDefinitions="32,32,36">
         <local:ShadowSphere Grid.RowSpan="3" HorizontalAlignment="Left" Margin="3,0" Width="92" Height="92"
-                            Name="Sphere" Cursor="Hand" ToolTip.Tip="Light direction from above. Right is +X and up is +Z."/>
+                            Name="Sphere" Cursor="Hand"/>
         <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="Tilt"/>
-        <TextBox Name="Shadow" Grid.Column="2" ToolTip.Tip="0 to 80 degrees from vertical"/>
+        <TextBox Name="Shadow" Grid.Column="2"/>
         <TextBlock Grid.Column="3" VerticalAlignment="Center" Margin="7,0" Text="°"/>
         <TextBlock Grid.Row="1" Grid.Column="1" VerticalAlignment="Center" Text="Heading"/>
-        <TextBox Name="Heading" Grid.Row="1" Grid.Column="2" ToolTip.Tip="0° is +X. 90° is +Z."/>
+        <TextBox Name="Heading" Grid.Row="1" Grid.Column="2"/>
         <TextBlock Grid.Row="1" Grid.Column="3" VerticalAlignment="Center" Margin="7,0" Text="°"/>
-        <Button Grid.Row="2" Grid.Column="2" Name="ResetLight" Content="Reset" ToolTip.Tip="Reset the light to overhead"/>
+        <Button Grid.Row="2" Grid.Column="2" Name="ResetLight" Content="Reset"/>
       </Grid>
       <TextBlock Name="Error" IsVisible="False" Foreground="#9F1A16" TextWrapping="Wrap"/>
       <Border Height="1" Background="#C2C8D0"/>

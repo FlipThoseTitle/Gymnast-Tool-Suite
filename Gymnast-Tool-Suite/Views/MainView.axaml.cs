@@ -5,6 +5,7 @@ global using Avalonia.Media;
 global using Avalonia.Input;
 global using Avalonia.Layout;
 global using Avalonia.Threading;
+using System.Threading.Tasks;
 namespace Gymnast_Tool_Suite.Views;
 
 public partial class MainView : UserControl
@@ -12,7 +13,7 @@ public partial class MainView : UserControl
     internal SceneData scene = new();
     internal Model model;
     internal Part part;
-    internal HashSet<Element> selected = [];
+    internal ElementSelection selected = [];
     // Keep the actual element independently of the current selection and its name.
     (Model owner, Element item)? followTarget;
     internal (Model owner, Element[] points)? FollowPoints { get; private set; }
@@ -29,9 +30,8 @@ public partial class MainView : UserControl
         }
         var button = buttons["Follow"];
         button.IsEnabled = followTarget != null || selected.Count == 1;
-        ToolTip.SetTip(button, followTarget is { } current
-            ? $"Follow — {current.item.Name}\nClick to stop following."
-            : "Follow\nSelect one element to keep it in view.");
+        if (followTarget is { } current) Hints.Set(button,$"Following {current.item.Name}","Click to stop following this object.");
+        else Hints.Tool(button,"Follow");
     }
 
     internal Element? joint;
@@ -49,7 +49,13 @@ public partial class MainView : UserControl
     internal bool AutoKey;
     internal void CommitPose(Part source)
     {
-        if (source.Nodes.Any() && (AutoKey || source.Keys.ContainsKey(scene.Frame))) source.Key(scene.Frame);
+        if (!source.Tracks.Any()) return;
+        if (AutoKey || source.Keys.ContainsKey(scene.Frame)) source.Key(scene.Frame);
+        else if (source.Samples.TryGetValue(scene.Frame,out var sample) && sample.Curve == Interpolation.Fixed)
+        {
+            foreach (var node in source.Tracks) sample.Points[node.Name] = node.Position;
+            sample.Rotation = source.Primitive?.Rotation;
+        }
     }
     internal ScrollViewer Scroll => Roll;
     readonly TextBlock range = new() { VerticalAlignment = VerticalAlignment.Center };
@@ -74,11 +80,25 @@ public partial class MainView : UserControl
         saved = scene.Save(); model = scene.Models[0]; part = model.Parts[0];
         cameras = [new(this, 0), new(this, 1), new(this, 2), new(this, 3)];
         Roll.Content = timeline = new(this);
+        TreeScroll.ContextRequested += (_, e) =>
+        {
+            if (e.Handled) return;
+            e.Handled = true;
+            var menu = new ContextMenu();
+            HierarchyActions(menu);
+            menu.Open(TreeScroll);
+        };
+        Hints.Set(AddModel,"Add a model","Start a separate model in this scene.");
+        Hints.Set(ClearSearch,"Clear the filter","Show all names and types in the hierarchy again.");
+        Hints.Set(AddLayer,"Add to the timeline","Select a model file, cube or trapezoid in the hierarchy, then click here to add its timeline row.");
+        Hints.Set(SmoothOption,"Smoother playback","Preview extra poses between frames. Your keyframes stay the same.");
+        Hints.Set(GroundOption,"Ground collision","Stop objects with Collisible turned on from passing through the floor at Y = 0.");
+        Hints.Set(GravityField,"Gravity","Set how strongly objects fall. Enter 0 for no gravity or 980 for Earth-like gravity in cm/s².");
         InitializePhysics(); BuildMenu(); Toolbar(); LayoutViews(1);
         AddModel.Click += (_, _) => { Record(); model = new() { Name = Model.Unique(scene.Models.Select(x => x.Name).ToHashSet(), "Model ") }; scene.Models.Add(model); ResetPhysics(); SetActive(model, model.Parts[0]); };
         play.Click += (_, _) => Play();
         InitializeFrameClock();
-        end.LostFocus += (_, _) => { if (Arithmetic.Integer(end.Text, out int n) && n >= 0 && n <= 100000 && n >= scene.Models.SelectMany(m => m.Parts).Select(p => p.Keys.Count == 0 ? 0 : p.Keys.Keys[^1]).DefaultIfEmpty().Max() && n != scene.End) { Record(); scene.End = n; timeline.Resize(); ResetPhysics(); Seek(Math.Min(n, scene.Frame)); } end.Text = scene.End.ToString(); };
+        end.LostFocus += (_, _) => { if (Arithmetic.Integer(end.Text, out int n) && n >= 0 && n <= 100000 && n >= scene.Models.SelectMany(m => m.Parts).Select(p => Math.Max(0,p.LastFrame)).DefaultIfEmpty().Max() && n != scene.End) { Record(); scene.End = n; timeline.Resize(); ResetPhysics(); Seek(Math.Min(n, scene.Frame)); } end.Text = scene.End.ToString(); };
         end.KeyDown += (_, e) => { if (e.Key == Key.Enter) cameras[0].Focus(); };
         void ShowHint() => SearchHint.IsVisible = string.IsNullOrEmpty(Search.Text) && !Search.IsFocused;
         Search.TextChanged += (_, _) => { ShowHint(); searchFolded.Clear(); Hierarchy(false); };
@@ -88,14 +108,14 @@ public partial class MainView : UserControl
         Roll.AddHandler(PointerWheelChangedEvent, timeline.Wheel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Roll.ScrollChanged += (_, _) => RequestFrame(timeline);
         AddLayer.Click += (_, _) => Layer(part);
-        Button Icon(string path, string hint, Action action, IBrush? color = null)
+        Button Icon(string path, string hint, Action action, IBrush? color = null, string actionHint = "")
         {
             var button = Btn("", action);
             button.Content = TransportIcon(path, color);
-            ToolTip.SetTip(button, hint);
+            Hints.Set(button,hint,actionHint);
             return button;
         }
-        ToolTip.SetTip(play, "Play / pause (Space)");
+        Hints.Set(play,"Play or pause (Space)","Start or pause the animation at the current frame.");
         play.Content = playIcon;
         var repeat = TransportIcon("M1 8V6Q1 3 4 3H11V0L16 4L11 8V5H4Q3 5 3 6V8Z M15 8V10Q15 13 12 13H5V16L0 12L5 8V11H12Q13 11 13 10V8Z");
         var loop = new Button { Content = repeat };
@@ -103,7 +123,8 @@ public partial class MainView : UserControl
         {
             loop.Background = looping ? Brush.Parse("#C5D9F5") : Brushes.Transparent;
             repeat.Fill = looping ? Brush.Parse("#145799") : Brushes.Black;
-            ToolTip.SetTip(loop, looping ? "Loop playback is on" : "Loop playback is off");
+            Hints.Set(loop,looping ? "Looping is on" : "Looping is off",
+                looping ? "Click to stop playback at the last frame." : "Click to restart automatically after the last frame.");
         }
         loop.Click += (_, _) =>
         {
@@ -116,28 +137,32 @@ public partial class MainView : UserControl
         void ShowAuto()
         {
             auto.Content = TransportIcon("M8 0L16 8L8 16L0 8Z", AutoKey ? Brushes.Crimson : Brushes.Gray);
-            ToolTip.SetTip(auto, AutoKey ? "Auto key is on" : "Auto key is off · edits only update existing keys");
+            Hints.Set(auto,AutoKey ? "Auto key is on" : "Auto key is off",
+                AutoKey ? "Editing a pose adds or updates a keyframe here. Click to turn this off."
+                    : "Edits update existing keys. Press I to add a missing keyframe, or click here to add keys automatically.");
         }
         auto.Click += (_, _) => { AutoKey = !AutoKey; ShowAuto(); };
         ShowAuto();
         var endLabel = new TextBlock { Text = "End", VerticalAlignment = VerticalAlignment.Center };
         DragNumber(endLabel, () => scene.End, n =>
         {
-            int last = scene.Models.SelectMany(m => m.Parts).Select(p => p.Keys.Count == 0 ? 0 : p.Keys.Keys[^1]).DefaultIfEmpty().Max();
+            int last = scene.Models.SelectMany(m => m.Parts).Select(p => Math.Max(0,p.LastFrame)).DefaultIfEmpty().Max();
             scene.End = Math.Max(last, (int)n); end.Text = scene.End.ToString();
             timeline.Resize(); if (scene.Frame > scene.End) Seek(scene.End);
         }, () => { ResetPhysics(); timeline.Follow(); }, .2, 0, 100000, true, Record);
-        ToolTip.SetTip(endLabel, "Drag to set the last frame");
+        Hints.Set(endLabel,"Last frame","Drag left or right to change where playback ends.");
+        Hints.Set(end,"Last frame","Enter where playback should stop. It can’t end before the last recorded pose.");
         InitializeIntervalControls();
         Transport.Children.AddRange([
-            Icon("M0 0H2V10H0Z M3 5L11 0V10Z", "Previous frame (Left)", () => Run("Prev")),
+            Icon("M0 0H2V10H0Z M3 5L11 0V10Z", "Previous frame (Left arrow)", () => Run("Prev")),
             play,
-            Icon("M0 0L8 5L0 10Z M9 0H11V10H9Z", "Next frame (Right)", () => Run("Next")),
+            Icon("M0 0L8 5L0 10Z M9 0H11V10H9Z", "Next frame (Right arrow)", () => Run("Next")),
             loop, Divider(), endLabel, end, Divider(),
             Icon("M6 6A4.5 4.5 0 1 1 9 9L7 11H5V13H3V15H0V12Z M9 5A1.5 1.5 0 1 0 12 5A1.5 1.5 0 1 0 9 5Z",
-                 "Fill missing keys or remove keys when all frames are keyed (I)", KeyPose, Brush.Parse("#007FC6")), auto,
+                 "Set or remove keyframes (I)", () => Run("Key"), Brush.Parse("#007FC6"),
+                 "Add missing keys on the selected frames or the current frame. If every target frame already has a key, this removes those keys."), auto,
             ragdollButton, interpolationField, Divider(),
-            Icon("M0 0H5V2H2V5H0Z M14 0H9V2H12V5H14Z M0 14H5V12H2V9H0Z M14 14H9V12H12V9H14Z", "Frame all (F)", Fit),
+            Icon("M0 0H5V2H2V5H0Z M14 0H9V2H12V5H14Z M0 14H5V12H2V9H0Z M14 14H9V12H12V9H14Z", "Frame all (G)", Fit, actionHint: "Zoom to fit the whole scene in view."),
             Divider(), range]);
         AttachedToVisualTree += (_, _) =>
         {
@@ -152,8 +177,8 @@ public partial class MainView : UserControl
                         cameras[0].Focus();
                 }, Avalonia.Interactivity.RoutingStrategies.Tunnel, true);
                 window.AddHandler(KeyDownEvent, Shortcut, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-                window.AddHandler(KeyUpEvent, ReleaseSpace, Avalonia.Interactivity.RoutingStrategies.Tunnel, true);
-                window.Deactivated += (_, _) => spaceDown = false;
+                window.AddHandler(KeyUpEvent, ReleaseShortcut, Avalonia.Interactivity.RoutingStrategies.Tunnel, true);
+                window.Deactivated += (_, _) => { spaceDown = false; toggleKeysDown.Clear(); };
                 window.Closing += async (_, e) => { if (closing || !Dirty()) return; e.Cancel = true; if (await Confirm()) { closing = true; window.Close(); } };
                 UpdateTitle();
             }
@@ -213,6 +238,7 @@ public partial class MainView : UserControl
         if (m != model || !add) selected.Clear();
         if (m != model || p != part) chain.Clear();
         model = m; part = p;
+        if (e == null && !selectSource) e = p.Primitive;
         if (e != null && !selected.Add(e) && add) selected.Remove(e);
         if (selected.LastOrDefault() is { } remaining) part = m.Parts.First(source => source.Items.Contains(remaining));
         RefreshPanels(false);
@@ -224,32 +250,95 @@ public partial class MainView : UserControl
         scene = data; ResetPhysics(); interval.Clear(); chain.Clear(); rangeAnchor = null; SetActive(scene.Models[0], scene.Models[0].Parts[0]);
     }
     internal void Fit() { for (int i = 0; i < windows; i++) cameras[i].Fit(); Draw(); }
-    internal void Layer(Part p) { if (!p.Nodes.Any()) return; if (!p.Layer) { Record(); p.Layer = true; } Refresh(); }
-    void KeyPose()
+    internal void Layer(Part p) { if (!p.Tracks.Any()) return; if (!p.Layer) { Record(); p.Layer = true; } Refresh(); }
+    internal const string BakeRagdollCommand = "Bake Ragdoll to Keyframes";
+    internal bool CanBakeRagdoll => Mode == PhysicsMode.Precomputed && interval.Count > 0 &&
+        (part.Primitive is { } block ? part.Layer && block.F("Fixed",1)==0 :
+            part.Nodes.Any() && interval.Overlaps(part.Ragdoll));
+
+    async Task KeyPose(bool bakeRagdoll = false)
     {
-        if (!part.Nodes.Any()) return;
+        if (bakeRagdoll ? !CanBakeRagdoll : !part.Tracks.Any()) return;
         Stop();
         int[] frames = interval.Count == 0 ? [scene.Frame] : interval.Order().ToArray();
-        if (frames.All(part.Keys.ContainsKey)) { DeleteKeys(frames); return; }
-        Record();
-        // Sample the original curve before inserting any new poses.
-        var missing = frames.Where(i => !part.Keys.ContainsKey(i)).Select(i =>
+        if (!bakeRagdoll && frames.All(part.Keys.ContainsKey)) { DeleteKeys(frames); return; }
+        var targets = frames.Where(i => bakeRagdoll ? part.Primitive != null || part.Ragdoll.Contains(i) : !part.Keys.ContainsKey(i)).ToArray();
+        var bakedFrames = new HashSet<int>();
+        if (bakeRagdoll || Mode == PhysicsMode.Precomputed && part.Primitive != null) bakedFrames.UnionWith(targets);
+        else if (Mode == PhysicsMode.Precomputed)
         {
-            var points = part.Nodes.ToDictionary(node => node.Name, node => node.Position);
-            if (i != scene.Frame) part.Sample(i, points);
+            // A ragdoll overrides even a key on its final frame. The next key
+            // on this layer ends the hold or the interpolation from that pose.
+            var ragdoll = model.Parts.SelectMany(p => p.Ragdoll).Order().ToArray();
+            int next = 0;
+            foreach (int frame in targets)
+            {
+                while (next < ragdoll.Length && ragdoll[next] <= frame) next++;
+                if (next == 0) continue;
+                int left = part.LeftIndex(frame);
+                if (left < 0 || part.Keys.Keys[left] <= ragdoll[next-1])
+                    bakedFrames.Add(frame);
+            }
+        }
+        Simulation.Cache? cache = null;
+        if (bakedFrames.Count > 0)
+        {
+            var source = part;
+            var pending = calculation ?? throw new InvalidOperationException("Physics calculation is unavailable.");
+            await pending;
+            // A new bake or layer switch invalidates this request.
+            if (pending != calculation || source != part || !predictions.TryGetValue(model,out cache)) return;
+        }
+        // Sample the whole selection before any insertion changes curves or invalidates physics.
+        var poses = targets.Select(i =>
+        {
+            var baked = bakedFrames.Contains(i) ? BakedPose(model,cache!,i) : null;
+            var points = part.Tracks.ToDictionary(node => node.Name, node => baked?[node.Name] ?? node.Position);
+            if (baked == null && i != scene.Frame) part.Sample(i, points);
             int left = part.LeftIndex(i);
-            return (i, pose: new Pose { Points = points, Curve = left < 0 ? Interpolation.Step : part.Keys.Values[left].Curve });
+            return (i, pose: new Pose
+            {
+                Points = points,
+                Rotation = part.Primitive is not { } block ? null :
+                    cache != null && cache.Blocks.ContainsKey(block.Name) ? cache.Rotation(block.Name,i,0) :
+                    i == scene.Frame ? block.Rotation : part.RotationAt(i),
+                Flag = part.Keys.GetValueOrDefault(i)?.Flag ?? 1,
+                Curve = part.Samples.GetValueOrDefault(i)?.Curve ?? (left < 0 ? Interpolation.Step : part.Keys.Values[left].Curve)
+            });
         }).ToArray();
-        foreach (var (i, pose) in missing) part.Keys.Add(i, pose);
+        Record();
+        if (part.Primitive is { } primitive && cache != null && cache.Blocks.TryGetValue(primitive.Name,out var track))
+            part.PhysicsStart ??= track[0];
+        foreach (var (i, pose) in poses) part.PutKey(i,pose);
+        if (bakeRagdoll)
+        {
+            part.Ragdoll.ExceptWith(targets);
+            // A ragdoll selection can include moving obstacles on other models.
+            // A direct bake on a primitive affects only that selected layer.
+            if (part.Primitive == null)
+                foreach (var (owner,simulation) in predictions)
+                    foreach (var layer in owner.Parts)
+                    {
+                        if (!layer.Layer || layer.Primitive is not { } block || block.F("Fixed",1)!=0 ||
+                            !simulation.Blocks.TryGetValue(block.Name,out var motion)) continue;
+                        layer.PhysicsStart ??= motion[0];
+                        foreach (int f in targets)
+                            layer.PutKey(f,new Pose { Flag = 1, Rotation = motion[f].Rotation,
+                                Points = new() { [block.Name] = motion[f].Position } });
+                    }
+        }
         part.Layer = true;
+        if (cache != null) Seek(scene.Frame);
         Refresh();
     }
-    internal void DeleteKeys(IEnumerable<int> frames)
+    internal void DeleteKeys(IEnumerable<int> frames, bool clearSamples = false)
     {
         var keys = frames.Where(part.Keys.ContainsKey).OrderDescending().ToArray();
-        if (keys.Length == 0) return;
+        if (keys.Length == 0 && (!clearSamples || part.Samples.Count == 0)) return;
         Record();
+        if (clearSamples) part.Samples.Clear();
         foreach (int i in keys) part.Keys.Remove(i);
+        if (part.LastFrame < 0) part.PhysicsStart = null;
         Seek(scene.Frame);
         Refresh();
     }
@@ -260,8 +349,9 @@ public partial class MainView : UserControl
         renderIndexes.TryGetValue(m, out var items) ? items : renderIndexes[m] = m.Index();
     readonly Dictionary<Model, Dictionary<string, V>> sampled = [];
     internal Dictionary<string, V> Positions(Model m) => DisplayPose(m);
-    internal void Seek(int n)
+    internal void Seek(int n, bool playback = false)
     {
+        bool sweep = playback && n > scene.Frame;
         previewBlend = 0;
         scrubTarget = null;
         scene.Frame = Math.Clamp(n, 0, scene.End);
@@ -269,9 +359,11 @@ public partial class MainView : UserControl
         foreach (var m in scene.Models)
         {
             if (!sampled.TryGetValue(m, out var buffer)) sampled[m] = buffer = new();
-            var before = barriers.ContainsKey(m) && Mode == PhysicsMode.Off ? m.Positions() : null;
+            bool collide = barriers.ContainsKey(m) && Mode == PhysicsMode.Off;
+            var before = collide && sweep ? m.Positions() : null;
             m.Apply(scene.Frame, buffer);
-            if (before != null)
+            if (!sweep && simulations.TryGetValue(m,out var simulation)) simulation.ResetMotion(buffer);
+            if (collide)
             {
                 BlockPose(m,buffer,before);
                 foreach (var point in m.Items.Where(e => e.Point && e.Position != buffer[e.Name])) point.Position = buffer[point.Name];
@@ -316,8 +408,10 @@ public partial class MainView : UserControl
     }
 
     bool spaceDown;
-    void ReleaseSpace(object? sender, KeyEventArgs e)
+    readonly HashSet<Key> toggleKeysDown = [];
+    void ReleaseShortcut(object? sender, KeyEventArgs e)
     {
+        toggleKeysDown.Remove(e.Key);
         if (e.Key != Key.Space || !spaceDown) return;
         spaceDown = false;
         // Buttons also handle Space on release, even if we consumed the press.
@@ -335,6 +429,22 @@ public partial class MainView : UserControl
         }
         if (e.Key == Key.Space && spaceDown) { e.Handled = true; return; }
         if (e.Source is Visual source && (source is TextBox || source.FindAncestorOfType<TextBox>() != null)) return;
+        if (e.Key is Key.F or Key.C && e.KeyModifiers == KeyModifiers.None)
+        {
+            e.Handled = true;
+            if (!toggleKeysDown.Add(e.Key)) return;
+            bool collision = e.Key == Key.C;
+            var targets = selected.Where(item => item.Point || item.Type == "Edge" ||
+                (collision && item.Type is "Muscle" or "Triangle" or "Capsule")).ToArray();
+            if (targets.Length == 0) return;
+            if (ControlHistory.IsVisible) ShowShortcut(e);
+            Record();
+            string attribute = collision ? "Collisible" : "Fixed";
+            bool allEnabled = targets.All(item => collision ? Floor.Enabled(item) : item["Fixed"] == "1");
+            foreach (var item in targets) item[attribute] = allEnabled ? "0" : "1";
+            Refresh();
+            return;
+        }
         if (e.Key == Key.Space)
         {
             if (e.KeyModifiers != KeyModifiers.None) return;
@@ -354,7 +464,7 @@ public partial class MainView : UserControl
             Key.A => "Select All",
             _ => null
         } :
-            e.Key switch { Key.Escape or Key.Enter or Key.Q => "Select", Key.H when e.KeyModifiers == KeyModifiers.None => "Toggle visibility", Key.W => "Move", Key.E => "Rotate", Key.R => "Scale", Key.Delete => "Delete", Key.F => "Fit", Key.I => "Key", Key.Space => "Play", Key.Left => "Prev", Key.Right => "Next", _ => null };
+            e.Key switch { Key.Escape or Key.Enter or Key.Q => "Select", Key.H when e.KeyModifiers == KeyModifiers.None => "Toggle visibility", Key.W => "Move", Key.E => "Rotate", Key.R => "Scale", Key.Delete => "Delete", Key.G => "Fit", Key.I => "Key", Key.Space => "Play", Key.Left => "Prev", Key.Right => "Next", _ => null };
         if (action == null) return;
         e.Handled = true;
         if (timeline.EditingKeys && action is "Cut" or "Copy" or "Paste" or "Duplicate" or "Delete")

@@ -1,5 +1,27 @@
 namespace Gymnast_Tool_Suite.Views;
 
+// Selection order determines the path for Create Edges. A removed and
+// reselected joint must go to the end, even when its old slot is free.
+internal sealed class ElementSelection : IReadOnlyCollection<Element>
+{
+    readonly OrderedDictionary<Element, byte> items = new();
+    public int Count => items.Count;
+    public bool Contains(Element item) => items.ContainsKey(item);
+    public bool Add(Element item) => items.TryAdd(item, 0);
+    public void Remove(Element item) => items.Remove(item);
+    public void Clear() => items.Clear();
+    public void UnionWith(IEnumerable<Element> source)
+    {
+        foreach (var item in source) Add(item);
+    }
+    public void ExceptWith(IEnumerable<Element> source)
+    {
+        foreach (var item in source) Remove(item);
+    }
+    public IEnumerator<Element> GetEnumerator() => items.Keys.GetEnumerator();
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+}
+
 public partial class MainView
 {
     internal bool modelSelected;
@@ -53,13 +75,14 @@ public partial class MainView
         if (before != null) RememberSelection(before);
         RefreshPanels(false);
     }
-    internal void SelectChildren(Model m, Element? com, bool includeCenter = true)
+    internal void SelectChildren(Model m, Element? com, bool includeCenter = true, Element[]? keep = null)
     {
         var map = m.Index();
         var children = com == null ? map.Values.Where(n => n.Type == "Node") :
             com.A.Where(a => a.Key.StartsWith("ChildNode", StringComparison.Ordinal))
                  .Select(a => map.GetValueOrDefault(a.Value)).OfType<Element>().Where(n => n.Point && n != com);
-        SelectGroup(m, includeCenter && com != null ? children.Append(com) : children);
+        if (includeCenter && com != null) children = children.Append(com);
+        SelectGroup(m, keep == null ? children : keep.Concat(children));
     }
     internal ContextMenu Actions(Model m, Part source, Element? item = null, bool root = false, bool sceneMenu = false)
     {
@@ -87,8 +110,11 @@ public partial class MainView
             Add("Select Source", () => Activate(m, source, selectSource: true));
             Add("Select All Elements", () => SelectGroup(m, source.Items));
             Add("Add to Timeline", () => { FocusTarget(); Layer(source); });
-            Add("Import Animation…", () => { FocusTarget(); Run("Animation…"); });
-            Add("Export Source XML…", () => { FocusTarget(); Run("Active XML only"); });
+            if (source.Primitive == null)
+            {
+                Add("Import Animation…", () => { FocusTarget(); Run("Animation…"); });
+                Add("Export Source XML…", () => { FocusTarget(); Run("Active XML only"); });
+            }
             menu.Items.Add(new Separator());
             Add(selectedSources.Contains(source) && selectedSources.Count > 1 ? "Delete Selected Sources" : "Delete Source", () => DeleteSource(m, source));
         }
@@ -96,6 +122,8 @@ public partial class MainView
         {
             if (item != null || selected.Count > 0)
             {
+                if (source.Primitive != null && !source.Layer)
+                    Add("Add to Timeline", () => { FocusTarget(); Layer(source); });
                 if (item?.Type == "CenterOfMass") Add("Select Child Nodes", () => SelectChildren(m, item, includeCenter: false));
                 foreach (string name in new[] { "Cut", "Copy", "Duplicate", "Delete" })
                     Add(name, () => { FocusTarget(); Run(name); });
@@ -105,6 +133,7 @@ public partial class MainView
             Add("Select All", () => SelectGroup(m, m.Items.Where(Allows)));
             Add("Frame All", Fit);
         }
+        if (!sceneMenu) HierarchyActions(menu);
         return menu;
     }
 }

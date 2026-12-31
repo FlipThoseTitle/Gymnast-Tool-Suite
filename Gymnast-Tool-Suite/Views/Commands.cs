@@ -22,7 +22,10 @@ public partial class MainView
     {
         try
         {
-            if (modes.Contains(n)) { tool = n; chain.Clear(); cameras[0].Focus(); }
+            if (n == "Generate Automatic Muscles…") await OpenMuscleWindow();
+            else if (n.StartsWith("Create ", StringComparison.Ordinal) ||
+                n is "Connect All Edges" or "Connect All Muscles" or "Generate Skeleton Muscles") Create(n);
+            else if (modes.Contains(n)) { tool = n; chain.Clear(); cameras[0].Focus(); }
             else if (n == "Follow")
             {
                 if (followTarget != null) followTarget = null;
@@ -71,7 +74,8 @@ public partial class MainView
                         foreach (var element in targets) element["Visible"] = visible;
                         RefreshPanels(true, reveal: false);
                         return;
-                    case "Key": KeyPose(); break;
+                    case "Key": await KeyPose(); break;
+                    case BakeRagdollCommand: await KeyPose(bakeRagdoll: true); break;
                     case "Play": Play(); break;
                     case "Prev": Stop(); Seek(scene.Frame - 1); timeline.Follow(); break;
                     case "Next": Stop(); Seek(scene.Frame + 1); timeline.Follow(); break;
@@ -90,12 +94,17 @@ public partial class MainView
                     case "Credits": await Dialog(n, "Gymnast Tool Suite · FlipThoseTitle\nBuilt with Avalonia and AssimpNetter.\nVector and Shadow Fight 2 are games by Nekki."); break;
                     case "Preferences…":
                         Stop();
-                        var settings = new PreferencesWindow(scene.Fps, sun, cameras[0].Renderer);
+                        var settings = new PreferencesWindow(scene.Fps, sun, cameras[0].Renderer, ImportOptions);
                         var original = sun;
                         settings.Sphere.RequestFrame = RequestFrame;
                         settings.Preview = value => { sun = value; UpdateFrame(); };
                         bool applied = await settings.ShowDialog<bool>(Owner);
                         sun = applied ? settings.Direction : original;
+                        if (applied && ImportOptions != settings.AnimationImport)
+                        {
+                            AnimationPreferences.Save(AnimationPreferences.FilePath, settings.AnimationImport);
+                            ImportOptions = settings.AnimationImport;
+                        }
                         if (applied && scene.Fps != settings.Fps)
                         {
                             Record();
@@ -104,8 +113,7 @@ public partial class MainView
                             UpdateTitle();
                         }
                         break;
-                    case "Cut": case "Copy": case "Paste": case "Delete": case "Duplicate": case "Select All":
-                    case "Create Muscle": case "Create MacroNode": case "Create CenterOfMass": Edit(n); break;
+                    case "Cut": case "Copy": case "Paste": case "Delete": case "Duplicate": case "Select All": Edit(n); break;
                     default: await Files(n); break;
                 }
             Draw();
@@ -160,7 +168,7 @@ public partial class MainView
             var data = scene.Save(); Formats.Atomic(path!, p => File.WriteAllText(p, data)); file = path; saved = data; UpdateTitle();
         }
         else if (ext == "xml") Formats.Atomic(path!, p => Formats.Xml(n == "XML" ? model.Parts : [part], p));
-        else if (ext is "bin" or "bytes") Formats.Atomic(path!, p => Formats.Export(model, part, p));
+        else if (ext is "bin" or "bytes") await ExportAnimation(path!);
         else Formats.Atomic(path!, p => Formats.WriteMesh!(model, p));
     }
 }

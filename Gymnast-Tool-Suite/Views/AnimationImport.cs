@@ -4,6 +4,7 @@ namespace Gymnast_Tool_Suite.Views;
 
 public partial class MainView
 {
+    internal ImportSettings ImportOptions = AnimationPreferences.Load(AnimationPreferences.FilePath);
     enum AnimationAction { Cancel, Replace, Add }
     TaskCompletionSource<(bool Accepted, Element? Node)>? pivotChoice;
     internal bool PickingPivot => pivotChoice != null;
@@ -13,7 +14,7 @@ public partial class MainView
     async Task<AnimationAction> ChooseAnimationAction(Part? extra)
     {
         string target = extra == null ? part.Name : $"{part.Name} and {extra.Name}";
-        bool empty = part.Keys.Count == 0 && (extra?.Keys.Count ?? 0) == 0;
+        bool empty = part.LastFrame < 0 && (extra?.LastFrame ?? -1) < 0;
         if (empty && interval.Count == 0) return AnimationAction.Replace;
         Window dialog = new()
         {
@@ -114,19 +115,27 @@ public partial class MainView
                     foreach (var pose in source.Keys.Values)
                         foreach (var name in pose.Points.Keys) pose.Points[name] += offset;
             }
-            if (scene.Ground) Floor.Lift(layers.Select(l => l.Clip));
-            int span = clip.Keys.Count;
-            shift = layers.Any(l => l.Target.Keys.Keys.Any(f => f >= start && f < start + span));
+        }
+        // Ground contact belongs to preview. Recover from the file's world coordinates.
+        foreach (var (_, source) in layers) source.RecoverKeys(ImportOptions);
+        if (action == AnimationAction.Add)
+        {
+            int span = clipLength;
+            shift = layers.Any(l => l.Target.Keys.Keys.Concat(l.Target.Samples.Keys)
+                .Any(f => f >= start && f < start + span));
             foreach (var (target, source) in layers)
             {
                 SortedList<int, Pose> keys = [];
                 foreach (var (frame, pose) in target.Keys) keys.Add(shift && frame >= start ? frame + span : frame, pose);
                 foreach (var (frame, pose) in source.Keys) keys.Add(start + frame, pose);
-                if (keys.Keys[^1] > 100000) throw new InvalidDataException("The inserted animation would exceed frame 100000.");
+                SortedList<int,Pose> samples = [];
+                foreach (var (frame,pose) in target.Samples) samples.Add(shift && frame >= start ? frame + span : frame,pose);
+                foreach (var (frame,pose) in source.Samples) samples.Add(start + frame,pose);
                 source.Keys = keys;
+                source.Samples = samples;
+                if (source.LastFrame > 100000) throw new InvalidDataException("The inserted animation would exceed frame 100000.");
             }
         }
-        else if (scene.Ground) Floor.Lift(layers.Select(l => l.Clip));
         var attached = layers.Where(l => l.Target.Anchor != null).Select(l => l.Target.Name).ToArray();
         if (attached.Length > 0 && !await Dialog("Detach anchored XML",
             $"Detach {string.Join(", ", attached)} so animation keys can control its nodes?", "Detach and import")) return;
@@ -136,11 +145,11 @@ public partial class MainView
             target.Anchor = null; target.Offsets.Clear();
             if (action == AnimationAction.Replace) target.Ragdoll.Clear();
             else if (shift) target.Ragdoll = target.Ragdoll.Select(f => f < start ? f : f + clipLength).ToHashSet();
-            target.Keys = source.Keys; target.Layer = true;
+            target.Keys = source.Keys; target.Samples = source.Samples; target.Layer = true;
         }
         interval.Clear();
         if (action == AnimationAction.Add) interval.UnionWith(Enumerable.Range(start, clipLength));
-        int last = scene.Models.SelectMany(m => m.Parts).SelectMany(p => p.Keys.Keys).Max();
+        int last = scene.Models.SelectMany(m => m.Parts).Select(p => p.LastFrame).Max();
         scene.End = action == AnimationAction.Add ? Math.Max(scene.End, last) : last;
         Seek(start); Fit(); Refresh(); timeline.Follow();
     }
@@ -162,7 +171,7 @@ public partial class MainView
             Text = $"Select a Pivot Node for frame {start}   ·   Enter or click empty space to use file positions   ·   Esc to cancel\nRight-drag to orbit   ·   Shift + right-drag to pan   ·   Wheel or Ctrl + right-drag to zoom",
             Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap
         };
-        string ChildrenHint() => $"Choose child nodes for {macro?.Name}  ·  {ChildSelection.Count}/4  ·  Enter or empty space to finish  ·  Esc to cancel";
+        string ChildrenHint() => $"Choose child nodes for {macro?.Name}  ·  {ChildSelection.Count} selected  ·  Enter or empty space to finish  ·  Esc to cancel";
         if (macro != null) hint.Text = ChildrenHint();
         const string sourceHint = "Select another XML for the remaining nodes  ·  Esc to cancel";
         if (pickSource) hint.Text = sourceHint;
@@ -242,7 +251,6 @@ public partial class MainView
                     if (!ChildSelection.Add(node)) ChildSelection.Remove(node);
                     hint.Text = ChildrenHint();
                     UpdateFrame();
-                    if (ChildSelection.Count == 4) choice.TrySetResult((true, null));
                 }
             }
         };

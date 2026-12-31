@@ -23,6 +23,14 @@ internal sealed class Timeline(MainView ui) : Surface
     static readonly IBrush EndFlag = Brush.Parse("#D52222");
     static readonly IBrush Paper = Brush.Parse("#F0F0F0");
     static readonly IBrush Lavender = Brush.Parse("#C6C6E5");
+    static readonly IBrush FixedMint = Brush.Parse("#75DCB9");
+    static IBrush CurveBrush(Interpolation curve) => curve switch
+    {
+        Interpolation.Fixed => FixedMint,
+        Interpolation.Linear => Brushes.Wheat,
+        Interpolation.Bezier => Brushes.LightBlue,
+        _ => Brushes.White
+    };
     static readonly IBrush KeyBlue = Brush.Parse("#6567FF");
     static readonly IBrush OtherKey = Brush.Parse("#9B9CE3");
     static readonly IBrush Selection = Brush.Parse("#FFD747");
@@ -249,12 +257,14 @@ internal sealed class Timeline(MainView ui) : Surface
                         var curve = source.Keys.Values[k].Curve;
                         if (curve == Interpolation.Step) continue;
                         double x = Boundary(source.Keys.Keys[k] + 1);
-                        Block(curve == Interpolation.Linear ? Brushes.Wheat : Brushes.LightBlue, x, y,
+                        Block(CurveBrush(curve), x, y,
                             Boundary(source.Keys.Keys[k+1]) - x, RowHeight);
                     }
                     int run = -1;
                     for (int i = first; i <= last + 1; i++)
                     {
+                        if (i <= last && source.Samples.TryGetValue(i,out var sample))
+                            Block(CurveBrush(sample.Curve), Boundary(i), y, Cell, RowHeight);
                         if (i <= last && source.Keys.ContainsKey(i))
                         {
                             if (run < 0) run = i;
@@ -308,7 +318,7 @@ internal sealed class Timeline(MainView ui) : Surface
     internal bool EditingKeys { get; set; }
     (int Offset, Pose Pose)[] clipboard = [];
 
-    static Pose ClonePose(Pose pose) => new() { Curve = pose.Curve, Flag = pose.Flag, Points = new(pose.Points) };
+    static Pose ClonePose(Pose pose) => new() { Curve = pose.Curve, Rotation = pose.Rotation, Flag = pose.Flag, Points = new(pose.Points) };
 
     internal bool EditKeys(string command)
     {
@@ -317,7 +327,7 @@ internal sealed class Timeline(MainView ui) : Surface
         if (command == "Paste")
         {
             if (clipboard.Length == 0) return false;
-            var names = ui.part.Nodes.Select(n => n.Name).ToHashSet();
+            var names = ui.part.Tracks.Select(n => n.Name).ToHashSet();
             if (clipboard.Any(key => !names.IsSupersetOf(key.Pose.Points.Keys))) return false;
             return PlaceKeys(clipboard, ui.scene.Frame, false);
         }
@@ -339,8 +349,8 @@ internal sealed class Timeline(MainView ui) : Surface
         int span = copies[^1].Offset + 1;
         int last = start + span - 1;
         // Make space on dense imported clips without overwriting the next pose.
-        bool shift = insert && copies.Any(key => keys.ContainsKey(start + key.Offset));
-        if (shift) last = Math.Max(last, keys.Keys[^1] + span);
+        bool shift = insert && copies.Any(key => ui.part.Stored(start + key.Offset) != null);
+        if (shift) last = Math.Max(last, ui.part.LastFrame + span);
         if (last > 100000) return false;
         ui.Record();
         if (shift)
@@ -349,11 +359,12 @@ internal sealed class Timeline(MainView ui) : Surface
             foreach (var (frame, pose) in keys) shifted.Add(frame < start ? frame : frame + span, pose);
             ui.part.Ragdoll = ui.part.Ragdoll.Select(f => f < start ? f : f + span).ToHashSet();
             ui.part.Keys = keys = shifted;
+            ui.part.ShiftSamples(start,span);
         }
         ui.interval.Clear();
         foreach (var (offset, pose) in copies)
         {
-            keys[start + offset] = ClonePose(pose);
+            ui.part.PutKey(start + offset,ClonePose(pose));
             ui.interval.Add(start + offset);
         }
         ui.part.Layer = true;
@@ -365,7 +376,7 @@ internal sealed class Timeline(MainView ui) : Surface
         return true;
     }
 
-    void Menu(bool label)
+    internal ContextMenu BuildMenu(bool label)
     {
         ContextMenu menu = new();
         void Add(string title, Action action)
@@ -377,10 +388,9 @@ internal sealed class Timeline(MainView ui) : Surface
         if (label)
         {
             if (ui.part.Keys.Count > 0)
-            {
                 Add("Select All Keys", () => { ui.interval.Clear(); ui.interval.UnionWith(ui.part.Keys.Keys); ui.Draw(); });
-                Add("Delete All Keys", () => ui.DeleteKeys(ui.part.Keys.Keys));
-            }
+            if (ui.part.LastFrame >= 0)
+                Add("Delete All Keys", () => ui.DeleteKeys(ui.part.Keys.Keys, clearSamples:true));
             Add("Remove Layer from Timeline", () =>
             {
                 ui.Record();
@@ -398,7 +408,7 @@ internal sealed class Timeline(MainView ui) : Surface
                 var options = new MenuItem { Header = "Interpolation" };
                 foreach (var curve in Enum.GetValues<Interpolation>())
                 {
-                    var choice = new MenuItem { Header = (spans.All(i => source.Keys.Values[i].Curve == curve) ? "✓  " : "    ") +
+                    var choice = new MenuItem { Header = (spans.All(i => source.MatchesCurve(i,curve)) ? "✓  " : "    ") +
                         (curve == Interpolation.Bezier ? "Bézier" : curve.ToString()) };
                     choice.Click += (_, _) => ui.SetInterpolation(curve);
                     options.Items.Add(choice);
@@ -407,8 +417,23 @@ internal sealed class Timeline(MainView ui) : Surface
             }
             Add("Set Ragdoll Interval", () => ui.SetRagdoll(true));
             Add("Clear Ragdoll Interval", () => ui.SetRagdoll(false));
+            var bake = new MenuItem
+            {
+                Header = MainView.BakeRagdollCommand,
+                IsEnabled = ui.CanBakeRagdoll
+            };
+            Hints.Set(bake,"Bake ragdoll to keyframes",ui.Mode != MainView.PhysicsMode.Precomputed
+                ? "Turn on Calculated Physics, then select the frames you want to keep."
+                : ui.part.Primitive != null
+                    ? ui.CanBakeRagdoll ? "Save this shape’s position and rotation on the selected frames. Existing keys there will be replaced."
+                        : "Turn off Fixed and select frames on this shape’s timeline row."
+                    : ui.CanBakeRagdoll ? "Replace the selected ragdoll frames and their keys with calculated poses. Moving shapes on the timeline also get keys."
+                        : "Select frames marked for ragdoll motion on this layer.");
+            ToolTip.SetShowOnDisabled(bake, true);
+            bake.Click += (_, _) => ui.Run(MainView.BakeRagdollCommand);
+            menu.Items.Add(bake);
             menu.Items.Add(new Separator());
-            if (!ui.interval.All(ui.part.Keys.ContainsKey)) Add("Fill Missing Keys", () => ui.Run("Key"));
+            if (!ui.interval.All(ui.part.Keys.ContainsKey)) Add("Set Keyframe", () => ui.Run("Key"));
             if (ui.interval.Any(ui.part.Keys.ContainsKey))
             {
                 Add("Copy Keys", () => EditKeys("Copy"));
@@ -419,7 +444,7 @@ internal sealed class Timeline(MainView ui) : Surface
             if (clipboard.Length > 0) Add("Paste Keys at Playhead", () => EditKeys("Paste"));
             Add("Clear Selection", () => { ui.interval.Clear(); ui.Draw(); });
         }
-        menu.Open(this);
+        return menu;
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -452,7 +477,7 @@ internal sealed class Timeline(MainView ui) : Surface
         {
             if (!label && !ui.interval.Contains(tip)) { ui.interval.Clear(); ui.interval.Add(tip); }
             ui.Draw();
-            Menu(label);
+            BuildMenu(label).Open(this);
             return;
         }
         if (label) { ui.interval.Clear(); ui.Draw(); return; }
@@ -505,7 +530,7 @@ internal sealed class Timeline(MainView ui) : Surface
         ui.interval.Clear();
         foreach (var key in moving)
         {
-            keys.Add(key.Frame + delta, key.Pose);
+            ui.part.PutKey(key.Frame + delta,key.Pose);
             ui.interval.Add(key.Frame + delta);
         }
         rangeStart = anchor + delta;
@@ -530,10 +555,16 @@ internal sealed class Timeline(MainView ui) : Surface
         if (mode == ActionMode.None)
         {
             int i = Row(p);
-            string? hint = p.Y < Top + RulerHeight ? "Drag the ruler to scrub without changing the selection"
-                : i >= 0 && i < layers.Length ? layers[i].Model.Name + " / " + layers[i].Source.Name
-                    + "   ·   Drag or Shift-click for a range, Ctrl-click to toggle, middle-drag to move keys, right-click for interpolation and ragdoll" : null;
-            if (hint != hover) ToolTip.SetTip(this, hover = hint);
+            string? hint = p.Y < Top + RulerHeight ? "Preview a frame"
+                : i >= 0 && i < layers.Length ? $"{layers[i].Source.Name} in {layers[i].Model.Name}" : null;
+            if (hint != hover)
+            {
+                hover = hint;
+                if (hint == null) ToolTip.SetTip(this,null);
+                else Hints.Set(this,hint,p.Y < Top + RulerHeight
+                    ? "Drag along the ruler to preview motion without changing your selection."
+                    : "Drag or Shift-click to select a range. Ctrl-click to add or remove a frame.\nDrag a key with the middle mouse button to move it. Right-click for motion and physics options.");
+            }
             return;
         }
         int n = Frame(p);

@@ -7,10 +7,29 @@ public partial class PreferencesWindow : Window
     internal SunDirection Direction { get; private set; }
     bool syncing;
 
-    public PreferencesWindow() => InitializeComponent();
+    internal ImportSettings AnimationImport => new((ImportMode)ModePicker.SelectedIndex,
+        AccuracyPicker.SelectedIndex switch { 0 => 10, 2 => 20, _ => 15 });
 
-    internal PreferencesWindow(int fps, SunDirection direction, string renderer) : this()
+    public PreferencesWindow()
     {
+        InitializeComponent();
+        Hints.Set(Speed,"Scene frame rate","Enter 1 to 240 frames per second. Higher values play the same frames faster.");
+        Hints.Set(ModePicker,"Choose how to import motion",
+            "Original adds a key on every frame.\nUnbake keeps individually edited frames and adds keyframes where needed to match the motion.\nFull Unbake rebuilds all motion with editable Bézier curves.");
+        Hints.Set(AccuracyPicker,"Import accuracy","Use a smaller distance to follow the original motion more closely. This may add more keyframes. Original mode keeps every frame.");
+        ToolTip.SetShowOnDisabled(AccuracyPicker,true);
+        Hints.Set(Sphere,"Aim the light","Drag the dot to move the light. This is a view from above. Right is +X and up is +Z.");
+        Hints.Set(Shadow,"Light tilt","Enter 0 for overhead light. Increase the tilt up to 80 degrees for longer shadows.");
+        Hints.Set(Heading,"Light direction","Turn the light around the scene. Use 0° for right (+X) or 90° for up (+Z) in the diagram.");
+        Hints.Set(ResetLight,"Reset the light","Move the light directly overhead.");
+        ModePicker.SelectionChanged += (_,_) => AccuracyPicker.IsEnabled = ModePicker.SelectedIndex != 0;
+    }
+
+    internal PreferencesWindow(int fps, SunDirection direction, string renderer, ImportSettings? import = null) : this()
+    {
+        import ??= new();
+        ModePicker.SelectedIndex = (int)import.Mode;
+        AccuracyPicker.SelectedIndex = import.Tolerance switch { 10 => 0, 20 => 2, _ => 1 };
         Speed.Text = fps.ToString();
         Device.Text = renderer;
         SetLight(direction);

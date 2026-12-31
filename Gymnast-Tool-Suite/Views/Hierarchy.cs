@@ -34,6 +34,7 @@ public partial class MainView
         selected.Clear(); chain.Clear(); joint = null; modelSelected = false;
         model = m;
         part = selectedSources.Contains(target) ? target : selectedSources.LastOrDefault() ?? target;
+        if (selectedSources.Count == 1 && part.Primitive is { } primitive) selected.Add(primitive);
         RememberSelection(before);
         RefreshPanels(false);
     }
@@ -58,7 +59,7 @@ public partial class MainView
                 Stroke = all ? Brush.Parse("#144B83") : Brush.Parse("#545E70"), StrokeThickness = 1.5
             }
         };
-        ToolTip.SetTip(button, label);
+        Hints.Set(button,label);
         Avalonia.Automation.AutomationProperties.SetName(button, label);
         button.Click += (_, e) =>
         {
@@ -83,6 +84,37 @@ public partial class MainView
             target.BringIntoView();
         }, DispatcherPriority.Loaded);
     }
+    void HierarchyActions(ContextMenu menu)
+    {
+        if (menu.Items.Count > 0) menu.Items.Add(new Separator());
+        foreach (bool collapse in new[] { true, false })
+        {
+            var entry = new MenuItem { Header = collapse ? "Collapse All" : "Uncollapse All" };
+            entry.Click += (_, _) =>
+            {
+                bool filtering = !string.IsNullOrWhiteSpace(Search.Text);
+                var rows = filtering ? searchFolded : folded;
+                rows.Clear();
+                if (!filtering) expanded.Clear();
+                foreach (var m in scene.Models)
+                {
+                    if (collapse) rows.Add(m);
+                    foreach (var p in m.Parts)
+                    {
+                        if (collapse) rows.Add(p);
+                        foreach (var section in p.Items.Select(e => e.Section).Distinct())
+                        {
+                            if (filtering && collapse) rows.Add((p, section));
+                            if (!filtering && !collapse) expanded.Add((p, section));
+                        }
+                    }
+                }
+                Hierarchy(false);
+            };
+            menu.Items.Add(entry);
+        }
+    }
+
     void Hierarchy(bool reveal = true, bool selectionOnly = false)
     {
         var focus = selected.LastOrDefault();
@@ -159,12 +191,14 @@ public partial class MainView
             }
             var badge = new TextBlock { Text = suffix, Foreground = Brush.Parse("#36415A"), Margin = new(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(badge, 1); g.Children.Add(name); g.Children.Add(badge); b.Content = g;
-            b.Classes.Set("selectedRow", active); ToolTip.SetTip(b, text + "  " + suffix);
+            b.Classes.Set("selectedRow", active); Hints.Set(b,string.IsNullOrWhiteSpace(suffix) ? text : $"{text} ({suffix})",
+                level == 0 ? "Click to select the model. Right-click for model actions." :
+                "Click to select. Hold Ctrl to pick several rows or Shift to select a range.");
             if (key is Element item && item.F("Visible", 1) == 0)
             {
                 name.Foreground = badge.Foreground = Brush.Parse("#505B6B");
                 name.FontStyle = FontStyle.Italic;
-                ToolTip.SetTip(b, $"{text}  {suffix}  ·  Hidden");
+                Hints.Set(b,$"{text} (hidden)","Click the eye to show this object again.");
                 g.Children.Add(UnhideButton($"Show {item.Name}", false, [item]));
             }
             else if (scope != null)
@@ -228,17 +262,20 @@ public partial class MainView
                 bool hidden = collapsedRows.Contains(p);
                 sourceRows.Add(p);
                 KeyModifiers sourceModifiers = default;
-                var b = Row(1, p.Name, p.Layer ? "◆ Layer" : "", () => SelectSourceRows(m, p, sourceRows, sourceModifiers), selectedSources.Contains(p), p, hidden, shift => Toggle(p, shift), p.Items);
+                var b = Row(1, p.Name, p.Layer ? "◆ Layer" : "", () => SelectSourceRows(m, p, sourceRows, sourceModifiers), selectedSources.Contains(p) || p.Primitive is { } primitiveRow && selected.Contains(primitiveRow), p,
+                    p.Primitive == null ? hidden : null, p.Primitive == null ? shift => Toggle(p, shift) : null, p.Items);
                 b.AddHandler(PointerPressedEvent, (_, e) => sourceModifiers = e.KeyModifiers, Avalonia.Interactivity.RoutingStrategies.Tunnel);
                 b.ContextRequested += (_, e) => { e.Handled = true; Actions(m, p).Open(b); };
                 if (p == part && selectedSources.Contains(p)) target = b;
                 if (p == part && focus != null) { b.Classes.Add("sourceRow"); b.Background = activePart; b.FontWeight = FontWeight.SemiBold; }
-                ToolTip.SetTip(b, m.Name + " / " + p.Name + "  ·  Drag to timeline");
+                Hints.Set(b,$"{p.Name} in {m.Name}",p.Primitive == null
+                    ? "Drag this row to the timeline to animate it. Right-click for more options."
+                    : "Drag this row to the timeline to include the shape when baking motion. Turn off Fixed to let it move.");
                 b.AddHandler(PointerReleasedEvent, (_, e) =>
                 {
                     if (new Rect(Roll.Bounds.Size).Contains(e.GetPosition(Roll))) { Layer(p); Activate(m, p); }
                 }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-                if (hidden) continue;
+                if (hidden || p.Primitive != null) continue;
                 foreach (var group in p.Items.Where(Matches).GroupBy(x => x.Section))
                 {
                     var key = (p, group.Key); bool open = filtering ? !searchFolded.Contains(key) : expanded.Contains(key);
@@ -275,7 +312,7 @@ public partial class MainView
                         all.Click += (_, _) => { sectionModifiers = default; SelectSection(); };
                         var delete = new MenuItem { Header = "Delete " + group.Key };
                         delete.Click += (_, _) => { SelectGroup(m, group); Run("Delete"); };
-                        menu.Items.Add(all); menu.Items.Add(delete); menu.Open(section);
+                        menu.Items.Add(all); menu.Items.Add(delete); HierarchyActions(menu); menu.Open(section);
                     };
                     if (!open) continue;
                     foreach (var item in group)
@@ -283,9 +320,10 @@ public partial class MainView
                         elementRows.Add(item);
                         KeyModifiers modifiers = default;
                         Point? secondPress = null;
+                        Element[]? beforeRange = null;
                         var row = Row(3, item.Name, item.Type, () =>
                         {
-                            if (secondPress != null) SelectChildren(m, item);
+                            if (secondPress != null) SelectChildren(m, item, keep: modifiers.HasFlag(KeyModifiers.Shift) ? beforeRange : null);
                             else
                             {
                                 var range = RowRange(elementRows, item, modifiers);
@@ -299,7 +337,12 @@ public partial class MainView
                         row.AddHandler(PointerPressedEvent, (_, e) =>
                         {
                             modifiers = e.KeyModifiers;
-                            secondPress = modifiers == KeyModifiers.None && item.Type == "CenterOfMass" && e.ClickCount == 2 && e.GetCurrentPoint(row).Properties.IsLeftButtonPressed
+                            if (item.Type != "CenterOfMass") return;
+                            // The first Shift-click selects a range. A double-click adds
+                            // just the center and its children to the original selection.
+                            if (e.ClickCount == 1)
+                                beforeRange = modifiers.HasFlag(KeyModifiers.Shift) && model == m ? selected.ToArray() : null;
+                            secondPress = (modifiers is KeyModifiers.None or KeyModifiers.Shift) && e.ClickCount == 2 && e.GetCurrentPoint(row).Properties.IsLeftButtonPressed
                                 ? e.GetPosition(row) : null;
                         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
                         if (item.Type == "CenterOfMass")

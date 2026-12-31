@@ -8,6 +8,7 @@ global using Gymnast_Tool_Suite.Core;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Xml;
+using System.Numerics;
 
 namespace Gymnast_Tool_Suite.Core;
 
@@ -19,11 +20,24 @@ public class Element
     [JsonIgnore] public string Type => this["Type"];
     [JsonIgnore] public bool SegmentControl => Type == "MacroNode" && Name.StartsWith("MacroSegment-Node", StringComparison.Ordinal);
     [JsonIgnore] public bool Point => Type is "Node" or "MacroNode" or "CenterOfMass" || A.ContainsKey("X");
-    [JsonIgnore] public string Section => Type == "Cube" ? "Blocks" : Point ? "Nodes" : Type is "Edge" or "Muscle" ? "Edges" : "Figures";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Quaternion? Orientation { get; set; }
+    [JsonIgnore] public Quaternion Rotation
+    {
+        get => Orientation ?? Quaternion.Identity;
+        set => Orientation = value.IsIdentity ? null : value;
+    }
+    [JsonIgnore] public bool IsBlock => Type is "Cube" or "Trapezoid";
+    [JsonIgnore] public string Section => IsBlock ? "Blocks" : Point ? "Nodes" : Type is "Edge" or "Muscle" ? "Edges" : "Figures";
     public float F(string key, float fallback = 0) => float.TryParse(this[key], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && float.IsFinite(v) ? v : fallback;
     public void Set(string k, float v) => this[k] = v.ToString("R", CultureInfo.InvariantCulture);
     [JsonIgnore] public V Position { get => new(F("X"), F("Y"), F("Z")); set { Set("X", value.X); Set("Y", value.Y); Set("Z", value.Z); } }
-    public static bool ObsoleteAttribute(string name) =>
+    public bool ObsoleteAttribute(string name) =>
+        name.Equals("Iterations", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("Force", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("Selectable", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("DoubleSided", StringComparison.OrdinalIgnoreCase) ||
+        Type == "Triangle" && name.Equals("Shading", StringComparison.OrdinalIgnoreCase) ||
         name is "MC" or "PinFixed" or "Passive" or "WithSign" or "Tension" or "MinLength" or "MaxLength" ||
         name.StartsWith("SubNode",StringComparison.Ordinal);
     public void RemoveObsoleteAttributes()
@@ -63,8 +77,8 @@ public class Element
 
     public void SetChildren(Element[] children)
     {
-        if (children.Length > 4 || children.Distinct().Count() != children.Length ||
-            children.Any(n => n == this || n.Type != "Node")) throw new InvalidDataException("Choose up to four different nodes.");
+        if (children.Distinct().Count() != children.Length ||
+            children.Any(n => n == this || n.Type != "Node")) throw new InvalidDataException("Choose distinct regular nodes.");
         foreach (var key in A.Keys.Where(k => k == "NodesCount" || k.StartsWith("ChildNode") || k.StartsWith("LCC")).ToArray())
             A.Remove(key);
         MacroOffset = default;
@@ -93,15 +107,23 @@ public class Element
         return e;
     }
 }
-public enum Interpolation { Step, Linear, Bezier }
+public enum Interpolation { Step, Linear, Bezier, Fixed }
 public class Pose
 {
     public Interpolation Curve { get; set; }
     public byte Flag { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Quaternion? Rotation { get; set; }
     public Dictionary<string, V> Points { get; set; } = [];
 }
-public class Part
+internal sealed record RagdollPose(int Frame, Dictionary<string,V> Points);
+public readonly record struct BlockTransform(V Position, Quaternion Rotation);
+
+public partial class Part
 {
+    // A partial bake must restart at the original pose even after scrubbing.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BlockTransform? PhysicsStart { get; set; }
     public string Name { get; set; } = "Untitled.xml";
     public List<Element> Items { get; set; } = [];
     public List<string> Extra { get; set; } = [];
@@ -110,17 +132,36 @@ public class Part
     public bool Layer { get; set; }
     public SortedList<int, Pose> Keys { get; set; } = [];
     [JsonIgnore] public bool IsPlaceholder => Name == "Untitled.xml" && Items.Count == 0 && !Layer && Keys.Count == 0 && Extra.Count == 0 && Anchor == null;
-    [JsonIgnore] public IEnumerable<Element> Nodes => Items.Where(e => e.Point && e.Type != "Cube");
+    [JsonIgnore] public IEnumerable<Element> Nodes => Items.Where(e => e.Point && !e.IsBlock);
+    [JsonIgnore] public Element? Primitive => Items.Count == 1 && Items[0].IsBlock ? Items[0] : null;
+    [JsonIgnore] internal IEnumerable<Element> Tracks => Primitive != null ? Items : Nodes;
+
+    internal Quaternion RotationAt(int frame)
+    {
+        var fallback = Primitive?.Rotation ?? Quaternion.Identity;
+        if (Stored(frame)?.Rotation is { } stored) return stored;
+        if (Keys.Count == 0) return fallback;
+        int i = LeftIndex(frame);
+        if (i < 0) return Keys.Values[0].Rotation ?? fallback;
+        var left = Keys.Values[i];
+        var start = left.Rotation ?? fallback;
+        if (i+1 == Keys.Count || left.Curve is Interpolation.Step or Interpolation.Fixed) return start;
+        float t = (float)(frame-Keys.Keys[i])/(Keys.Keys[i+1]-Keys.Keys[i]);
+        if (left.Curve == Interpolation.Bezier) t = t*t*(3-2*t);
+        return Quaternion.Slerp(start,Keys.Values[i+1].Rotation ?? start,t);
+    }
+
     public HashSet<int> Ragdoll { get; set; } = [];
     public void Key(int frame)
     {
         int left = LeftIndex(frame);
-        Keys[frame] = new()
+        PutKey(frame, new()
         {
-            Curve = left < 0 ? Interpolation.Step : Keys.Values[left].Curve,
-            Flag = Keys.GetValueOrDefault(frame)?.Flag ?? 0,
-            Points = Nodes.ToDictionary(e => e.Name, e => e.Position)
-        };
+            Curve = Samples.GetValueOrDefault(frame)?.Curve ?? (left < 0 ? Interpolation.Step : Keys.Values[left].Curve),
+            Flag = Keys.GetValueOrDefault(frame)?.Flag ?? 1,
+            Rotation = Primitive?.Rotation,
+            Points = Tracks.ToDictionary(e => e.Name, e => e.Position)
+        });
         Layer = true;
     }
     public int LeftIndex(int frame)
@@ -138,7 +179,7 @@ public class Part
     // frame or a deliberately interpolated span may take control from cloth.
     internal bool Drives(string name, int frame)
     {
-        if (Keys.TryGetValue(frame, out var pose)) return pose.Points.ContainsKey(name);
+        if (Stored(frame) is { } pose) return pose.Points.ContainsKey(name);
         int i = LeftIndex(frame);
         return i >= 0 && i + 1 < Keys.Count && Keys.Values[i].Curve != Interpolation.Step &&
             Keys.Values[i].Points.ContainsKey(name) && Keys.Values[i + 1].Points.ContainsKey(name);
@@ -146,37 +187,75 @@ public class Part
 
     public bool HoldPreview(int frame)
     {
+        if (Samples.ContainsKey(frame) || Samples.ContainsKey(frame+1)) return false;
         int i = LeftIndex(frame);
         return i >= 0 && i+1 < Keys.Count && Keys.Values[i].Curve == Interpolation.Step &&
             Keys.Keys[i+1]-Keys.Keys[i] > 1;
     }
 
-    public void Sample(int frame, Dictionary<string, V> output)
+    public void Sample(int frame, Dictionary<string, V> output) => Sample(frame,output,null);
+
+    internal void Sample(int frame, Dictionary<string, V> output, RagdollPose? recovery)
     {
+        if (Samples.Count != 0)
+        {
+            // A sampled clip may start or finish outside the range of its keys.
+            int first = Math.Min(Samples.Keys[0], Keys.Count == 0 ? int.MaxValue : Keys.Keys[0]);
+            int at = Math.Clamp(frame,first,LastFrame);
+            if (Samples.TryGetValue(at,out var stored))
+            {
+                foreach (var (name,point) in stored.Points) output[name] = point;
+                return;
+            }
+        }
         if (Keys.Count == 0) return;
         if (!Keys.TryGetValue(frame, out var left))
         {
             int lo = LeftIndex(frame)+1;
             left = Keys.Values[Math.Max(0, lo - 1)];
-            if (lo > 0 && lo < Keys.Count && left.Curve != Interpolation.Step)
+            if (lo > 0 && lo < Keys.Count && left.Curve is Interpolation.Linear or Interpolation.Bezier)
             {
                 var right = Keys.Values[lo];
-                float amount = (frame - Keys.Keys[lo - 1]) / (float)(Keys.Keys[lo] - Keys.Keys[lo - 1]);
-                float span = Keys.Keys[lo] - Keys.Keys[lo - 1];
-                foreach (var (name, p) in left.Points)
+                foreach (var (name, authored) in left.Points)
                 {
+                    // The last baked frame replaces the left endpoint only for simulated tracks.
+                    int start = Keys.Keys[lo-1];
+                    V p = authored;
+                    bool recovering = recovery != null && recovery.Frame >= start &&
+                        recovery.Points.ContainsKey(name) && right.Points.ContainsKey(name);
+                    if (recovering)
+                    {
+                        start = recovery!.Frame;
+                        p = recovery.Points[name];
+                    }
+                    float span = Keys.Keys[lo] - start;
+                    float amount = (frame - start) / span;
                     V q = right.Points.GetValueOrDefault(name, p);
                     if (left.Curve == Interpolation.Linear) { output[name] = V.Lerp(p, q, amount); continue; }
                     // Cubic Bezier with zero endpoint speed at isolated spans
                     // and shared time-aware tangents between adjacent curves.
                     V a = p, b = q;
-                    if (lo >= 2 && Keys.Values[lo-2].Curve == Interpolation.Bezier)
-                        a += (q - Keys.Values[lo-2].Points.GetValueOrDefault(name,p)) * (span / (3 * (Keys.Keys[lo] - Keys.Keys[lo-2])));
+                    if (!recovering && lo >= 2 && Keys.Values[lo-2].Curve == Interpolation.Bezier)
+                    {
+                        int previous = Keys.Keys[lo-2];
+                        V before = Keys.Values[lo-2].Points.GetValueOrDefault(name,p);
+                        // Keep the tangent continuous on the far side of the recovery key.
+                        if (recovery != null && recovery.Frame >= previous && recovery.Frame < start &&
+                            recovery.Points.TryGetValue(name,out var baked))
+                        {
+                            previous = recovery.Frame;
+                            before = baked;
+                        }
+                        a += (q - before) * (span / (3 * (Keys.Keys[lo] - previous)));
+                    }
                     if (lo+1 < Keys.Count && right.Curve == Interpolation.Bezier)
-                        b -= (Keys.Values[lo+1].Points.GetValueOrDefault(name,q) - p) * (span / (3 * (Keys.Keys[lo+1] - Keys.Keys[lo-1])));
-                    float t = amount, u = 1-t;
-                    output[name] = u*u*u*p + 3*u*u*t*a + 3*u*t*t*b + t*t*t*q;
+                        b -= (Keys.Values[lo+1].Points.GetValueOrDefault(name,q) - p) * (span / (3 * (Keys.Keys[lo+1] - start)));
+                    // De Casteljau evaluation avoids large weighted sums near the endpoints.
+                    V pa = V.Lerp(p,a,amount), ab = V.Lerp(a,b,amount), bq = V.Lerp(b,q,amount);
+                    output[name] = V.Lerp(V.Lerp(pa,ab,amount),V.Lerp(ab,bq,amount),amount);
                 }
+                if (left.Curve == Interpolation.Bezier && recovery == null)
+                    PreserveLengths(left,right,output);
                 return;
             }
         }
@@ -218,18 +297,18 @@ public class Model
             if (p.Offsets.Remove(e.Name, out var offset)) p.Offsets[name] = offset;
         }
         foreach (var x in Items) x.Remap(map);
-        foreach (var pose in Parts.SelectMany(p => p.Keys.Values)) if (pose.Points.Remove(e.Name, out var v)) pose.Points[name] = v;
+        foreach (var pose in Parts.SelectMany(p => p.AllPoses)) if (pose.Points.Remove(e.Name, out var v)) pose.Points[name] = v;
         e.Name = name;
     }
     public Dictionary<string, V> Positions(int frame = -1) => Positions(frame, new());
 
-    Dictionary<string, V> Positions(int frame, Dictionary<string, V> d)
+    internal Dictionary<string, V> Positions(int frame, Dictionary<string, V> d, RagdollPose? recovery = null)
     {
         d.Clear();
         foreach (var part in Parts)
             foreach (var node in part.Items)
                 if (node.Point) d.Add(node.Name, node.Position);
-        if (frame >= 0) foreach (var p in Parts) p.Sample(frame, d);
+        if (frame >= 0) foreach (var p in Parts) p.Sample(frame, d, recovery);
         foreach (var p in Parts) if (p.Anchor != null && d.TryGetValue(p.Anchor, out var anchor))
         {
             foreach (var (key, offset) in p.Offsets) if (d.ContainsKey(key)) d[key] = anchor + offset;
@@ -247,9 +326,9 @@ public class Model
         // Segment controls are macros at rest, but a weapon clip drives them
         // directly. Their dependent geometry still uses the normal LCC path.
         foreach (var layer in Parts)
-            if (layer.Keys.Count > 0)
+            if (layer.LastFrame >= 0)
                 foreach (var control in layer.Nodes)
-                    if (control.SegmentControl && layer.Keys.Values[0].Points.ContainsKey(control.Name))
+                    if (control.SegmentControl && layer.AllPoses.First().Points.ContainsKey(control.Name))
                         resolved.Add(control);
         V Evaluate(Element node)
         {
@@ -292,6 +371,7 @@ public class Model
             foreach (var n in part.Items)
             {
                 if (!n.Point) continue;
+                if (frame >= 0 && n.IsBlock) n.Rotation = part.RotationAt(frame);
                 var before = n.Position;
                 var after = d[n.Name];
                 if (before.X != after.X) n.Set("X", after.X);
@@ -315,40 +395,12 @@ public class Model
         return result;
     }
 
-    public List<Element> MissingMuscles(HashSet<Element> selection)
-    {
-        // Model order keeps the solver's link order independent of click order.
-        var nodes = Items.Where(e => e.Type == "Node" && selection.Contains(e)).ToArray();
-        if (nodes.Length < 2) throw new InvalidDataException("Select at least two regular nodes to create muscles.");
-        var connected = Items.Where(e => e.Type is "Edge" or "Muscle")
-            .Select(e => (e["End1"],e["End2"])).ToHashSet();
-        var names = Items.Select(e => e.Name).ToHashSet();
-        List<Element> muscles = [];
-        int next = 1;
-        for (int i = 0; i < nodes.Length; i++)
-            for (int j = i+1; j < nodes.Length; j++)
-            {
-                var a = nodes[i];
-                var b = nodes[j];
-                if (connected.Contains((a.Name,b.Name)) || connected.Contains((b.Name,a.Name))) continue;
-                string name;
-                do name = "Muscle-" + next++; while (!names.Add(name));
-                var link = Element.Create(name,"Muscle");
-                link["End1"] = a.Name;
-                link["End2"] = b.Name;
-                link.Set("Length",V.Distance(a.Position,b.Position));
-                link["Fixed"] = link["Collisible"] = "0";
-                link["Visible"] = "1";
-                muscles.Add(link);
-            }
-        return muscles;
-    }
     public void Transform(HashSet<Element> chosen, Func<V, V> transform, bool free, Element? pivot = null)
     {
         var idx = Index();
         var edges = Items.Where(e => e.Type == "Edge" && idx.ContainsKey(e["End1"]) && idx.ContainsKey(e["End2"]))
             .Select(e => (a: idx[e["End1"]], b: idx[e["End2"]], length: e.F("Length"), locked: e.F("Fixed") != 0)).ToList();
-        var locked = Items.Where(e => e.F("Fixed") != 0).ToHashSet();
+        var locked = Items.Where(e => !e.IsBlock && e.F("Fixed") != 0).ToHashSet();
         foreach (var e in edges.Where(e => e.locked)) { locked.Add(e.a); locked.Add(e.b); }
         foreach (var part in Parts.Where(p => p.Anchor != null)) locked.UnionWith(part.Nodes);
         if (pivot != null && chosen.Contains(pivot)) locked.Add(pivot);
@@ -391,6 +443,16 @@ public class SceneData
         foreach (var m in s.Models)
         {
             foreach (var item in m.Items) item.RemoveObsoleteAttributes();
+            // Older scenes stored primitives inside the active XML.
+            foreach (var source in m.Parts.ToArray())
+                foreach (var block in source.Items.Where(e => e.IsBlock).ToArray())
+                {
+                    block.A.TryAdd("Fixed","1");
+                    block.A.TryAdd("Collisible","1");
+                    if (source.Primitive == block && !source.Name.EndsWith(".xml",StringComparison.OrdinalIgnoreCase)) continue;
+                    source.Items.Remove(block);
+                    m.Parts.Add(new Part { Name = block.Name, Items = [block] });
+                }
             _ = m.Parts.First(); m.Index(); m.Apply();
         }
         return s;

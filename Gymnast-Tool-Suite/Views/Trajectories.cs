@@ -17,9 +17,9 @@ public partial class MainView
         trails = [];
         if (!selected.Any(VisibleNode)) return trails;
         // A range can start or end between keys. Sample the actual selected poses.
-        var layers = model.Parts.Where(p => p.Keys.Count > 0).ToArray();
+        var layers = model.Parts.Where(p => p.LastFrame >= 0).ToArray();
         if (layers.Length == 0) return trails;
-        var frames = trailSelection.Length > 0 ? trailSelection : layers.SelectMany(p => p.Keys.Keys).Distinct().Order().ToArray();
+        var frames = trailSelection.Length > 0 ? trailSelection : layers.SelectMany(p => p.Keys.Keys.Concat(p.Samples.Keys)).Distinct().Order().ToArray();
         foreach (var node in selected.Where(VisibleNode)) trails[node] = new V[frames.Length];
         // Ordinary tracks in a single animated source already contain their final coordinates.
         if (layers.Length == 1 && layers[0].Anchor == null &&
@@ -28,7 +28,7 @@ public partial class MainView
             Dictionary<string, V> interpolated = [];
             for (int i = 0; i < frames.Length; i++)
             {
-                var points = layers[0].Keys.GetValueOrDefault(frames[i])?.Points;
+                var points = layers[0].Stored(frames[i])?.Points;
                 if (points == null)
                 {
                     interpolated.Clear();

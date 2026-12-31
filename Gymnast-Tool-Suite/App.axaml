@@ -1,11 +1,18 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="using:Gymnast_Tool_Suite"
+             xmlns:views="using:Gymnast_Tool_Suite.Views"
              x:Class="Gymnast_Tool_Suite.App"
              RequestedThemeVariant="Light">
              <!-- "Default" ThemeVariant follows system theme variant. "Dark" or "Light" are other available options. -->
 
     <Application.DataTemplates>
+        <DataTemplate DataType="views:ToolHint" x:DataType="views:ToolHint">
+            <StackPanel MaxWidth="304" Spacing="4">
+                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding Detail}" IsVisible="{Binding HasDetail}" FontSize="13" TextWrapping="Wrap"/>
+            </StackPanel>
+        </DataTemplate>
         <local:ViewLocator />
     </Application.DataTemplates>
 

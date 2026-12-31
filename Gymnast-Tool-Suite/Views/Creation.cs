@@ -1,0 +1,92 @@
+namespace Gymnast_Tool_Suite.Views;
+
+public partial class MainView
+{
+    internal Part XmlTarget()
+    {
+        if (part.Primitive == null) return part;
+        var target = model.Parts.LastOrDefault(p => p.Primitive == null);
+        if (target == null) model.Parts.Add(target = new());
+        return target;
+    }
+
+    internal Part AddPrimitive(Element block)
+    {
+        var layer = new Part { Name = block.Name, Items = [block] };
+        model.Parts.Add(layer);
+        return layer;
+    }
+
+    internal void Create(string command, V? location = null, V right = default, V up = default)
+    {
+        var mode = command switch
+        {
+            "Connect All Edges" or "Connect All Muscles" => ConnectionMode.All,
+            "Generate Skeleton Muscles" => ConnectionMode.Skeleton,
+            _ => ConnectionMode.Chain
+        };
+        string type = command switch
+        {
+            "Create Edges" or "Connect All Edges" => "Edge",
+            "Connect All Muscles" or "Generate Skeleton Muscles" => "Muscle",
+            "Create Center Of Mass" => "CenterOfMass",
+            _ => command[7..]
+        };
+        chain.Clear();
+        if (type is "Cube" or "Trapezoid" && location is V center)
+        {
+            Record();
+            if (scene.Ground) center.Y = Math.Max(15,center.Y);
+            var block = Blocks.Create(Model.Unique(model.Index().Keys.ToHashSet(),type+"-"),center,type);
+            var layer = AddPrimitive(block);
+            PlaceBlock(model,block);
+            tool = "Select";
+            SetActive(model,layer,block);
+            Refresh();
+            return;
+        }
+        if (type == "CenterOfMass" && part.Items.FirstOrDefault(e => e.Type == type) is { } existing)
+        {
+            show.Add("Center of Mass");
+            tool = "Select";
+            Activate(model, part, existing);
+            return;
+        }
+        var nodes = mode == ConnectionMode.Skeleton ? part.Nodes.Where(e => e.Type == "Node").ToArray()
+            : type is "Edge" or "Muscle" ? selected.Where(e => e.Type == "Node").ToArray()
+            : model.Items.Where(e => e.Type == "Node" && selected.Contains(e)).ToArray();
+        if (mode == ConnectionMode.All && nodes.Length < 2)
+            throw new InvalidDataException("Select at least two nodes to connect all pairs.");
+        var links = selected.Where(e => e.Type is "Edge" or "Muscle").ToArray();
+        bool connect = type switch
+        {
+            "Edge" or "Muscle" => mode == ConnectionMode.Skeleton || nodes.Length >= 2,
+            "Triangle" => nodes.Length >= 3,
+            "Capsule" => links.Length > 0 || nodes.Length == 2,
+            "MacroNode" or "CenterOfMass" => nodes.Length > 0,
+            _ => false
+        };
+        if (!connect && location == null)
+        {
+            tool = type is "Cube" or "Trapezoid" ? type : command;
+            cameras[0].Focus();
+            return;
+        }
+
+        var origin = location.GetValueOrDefault();
+        if (scene.Ground) origin.Y = Math.Max(type == "Capsule" ? 4 : 0, origin.Y);
+        var created = Creation.Build(model, type, connect ? nodes : [], links, origin, right, up, mode);
+        tool = "Select";
+        show.Add(type switch { "Edge" => "Edges", "Muscle" => "Muscles",
+            "CenterOfMass" => "Center of Mass", "Triangle" or "Capsule" => type, _ => "Nodes" });
+        if (created.Count == 0) { Draw(); return; }
+        Record();
+        selectedSections.Clear(); selectedSources.Clear(); modelSelected = false; joint = null;
+        part = XmlTarget();
+        part.Items.AddRange(created);
+        if (created.Any(e => e.Type == "Node")) show.Add("Nodes");
+        selected = [.. created.Where(e => e.Type == type)];
+        if (type == "MacroNode") model.Apply();
+        Refresh();
+    }
+}

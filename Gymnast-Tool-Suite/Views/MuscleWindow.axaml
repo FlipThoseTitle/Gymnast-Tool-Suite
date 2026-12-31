@@ -1,0 +1,112 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Gymnast_Tool_Suite.Views.MuscleWindow" Title="Generate Automatic Muscles"
+        Width="724" Height="504" MinWidth="680" MinHeight="430"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#F1F2F4" Foreground="#171D27" FontSize="12">
+  <Window.Styles>
+    <Style Selector="TextBlock.title">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="#263C5B"/>
+    </Style>
+    <Style Selector="Button">
+      <Setter Property="Width" Value="82"/>
+      <Setter Property="Height" Value="28"/>
+      <Setter Property="MinHeight" Value="28"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="CornerRadius" Value="3"/>
+      <Setter Property="Background" Value="#DFE4EA"/>
+      <Setter Property="BorderBrush" Value="#929CA9"/>
+    </Style>
+    <Style Selector="Button#Generate:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#194A85"/>
+    </Style>
+    <Style Selector="Button#Generate:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#113C70"/>
+    </Style>
+    <Style Selector="CheckBox">
+      <Setter Property="MinHeight" Value="25"/>
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+    <Style Selector="TextBlock.note">
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="Foreground" Value="#414C5A"/>
+    </Style>
+    <Style Selector="ComboBox">
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="MinHeight" Value="28"/>
+      <Setter Property="Padding" Value="6,2"/>
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="BorderBrush" Value="#858E9C"/>
+      <Setter Property="CornerRadius" Value="0"/>
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="*,Auto">
+    <Grid Margin="16,12" ColumnDefinitions="*,1,322" ColumnSpacing="15">
+      <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="7">
+        <DockPanel>
+          <Button DockPanel.Dock="Right" Name="FitRig" Content="Fit" Height="24" MinHeight="24" Width="52"/>
+          <TextBlock Classes="title" Text="Preview" VerticalAlignment="Center"/>
+        </DockPanel>
+        <Border Grid.Row="1" Name="Navigation" Background="White" BorderThickness="1" BorderBrush="#858E9C" ClipToBounds="True"/>
+      <WrapPanel Orientation="Horizontal" Grid.Row="2" Name="Legend">
+       <TextBlock Name="ExistingKey" Margin="0,0,10,0" Text="━  Existing" Foreground="#AB2121" FontWeight="SemiBold"/>
+       <TextBlock Name="AddKey" Margin="0,0,10,0" Text="━  Add" Foreground="#005F81" FontWeight="SemiBold"/>
+       <TextBlock Name="ReplaceKey" Margin="0,0,10,0" Text="┅  Replace" Foreground="#813598" FontWeight="SemiBold"/>
+       <TextBlock Name="RemoveKey" Text="┄  Remove" Foreground="#A43D00" FontWeight="SemiBold"/>
+      </WrapPanel>
+        <TextBlock Grid.Row="3" Classes="note" Text="Right-drag to orbit. Scroll to zoom. The preview uses the current pose before physics."/>
+      </Grid>
+      <Border Grid.Column="1" Background="#C2C8D0"/>
+      <ScrollViewer Grid.Column="2" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="0,2,10,4" Spacing="6">
+      <TextBlock Text="Apply to" Classes="title"/>
+      <ComboBox Name="Scope" AutomationProperties.Name="Apply to"/>
+      <TextBlock Name="SourceLabel" Classes="note"/>
+      <Border Height="1" Background="#C2C8D0" Margin="0,4"/>
+      <DockPanel>
+       <TextBlock Name="RigidityValue" DockPanel.Dock="Right" FontWeight="SemiBold"/>
+       <TextBlock Text="Rigidity" Classes="title"/>
+      </DockPanel>
+      <Slider Name="Rigidity" Minimum="0" Maximum="100" Value="35" SmallChange="1" LargeChange="10" AutomationProperties.Name="Rigidity"/>
+      <DockPanel><TextBlock Text="More rigid" DockPanel.Dock="Right"/><TextBlock Text="More flexible"/></DockPanel>
+      <TextBlock Classes="note" Text="Higher values allow more muscles. Each one holds two nodes at a set distance."/>
+      <Border Height="1" Background="#C2C8D0" Margin="0,4"/>
+      <CheckBox Name="Preserve" Content="Keep existing muscles" IsChecked="True"/>
+      <TextBlock Name="ReplaceNote" Classes="note" IsVisible="False" Text="Replaces muscles in this area, including hand-made ones. Links used by other objects are kept."/>
+      <CheckBox Name="Mobility" Content="Keep joints free to bend" IsChecked="True"/>
+      <Expander Name="More" Header="More options" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="6">
+       <StackPanel Spacing="5">
+        <TextBlock Text="Structure" FontWeight="SemiBold"/>
+        <ComboBox Name="Structure" AutomationProperties.Name="Structure"/>
+        <TextBlock Name="StructureHelp" Classes="note"/>
+        <DockPanel Margin="0,5,0,0"><TextBlock Name="StabilityValue" DockPanel.Dock="Right"/><TextBlock Text="Stability" FontWeight="SemiBold"/></DockPanel>
+        <Slider Name="Stability" Minimum="0" Maximum="100" Value="60" SmallChange="1" LargeChange="10" AutomationProperties.Name="Stability"/>
+        <TextBlock Classes="note" Text="Increase to resist stretching and folding."/>
+        <CheckBox Name="Symmetry" Content="Match both sides" IsChecked="True"/>
+        <CheckBox Name="Physics" Content="Test with physics" IsChecked="True"/>
+        <TextBlock Classes="note" Text="Compare falls from three angles on a flat floor using standard gravity. Only the chosen nodes take part."/>
+        <TextBlock Name="Details" Classes="note"/>
+       </StackPanel>
+      </Expander>
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
+    <Border Grid.Row="1" BorderBrush="#B9C0CA" BorderThickness="0,1,0,0" Background="#E3E7EC" Padding="16,10">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+        <StackPanel Spacing="4" VerticalAlignment="Center">
+          <ProgressBar Name="Busy" Height="3" IsIndeterminate="True"/>
+          <TextBlock Name="Summary" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+          <CheckBox Name="ConfirmRemoval" Content="Replace these muscles" IsVisible="False"/>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Button Name="Preview" Content="Hide links" Width="108"/>
+          <Button Name="Cancel" Content="Cancel" IsCancel="True"/>
+          <Button Name="Generate" Content="Generate" IsDefault="True" IsEnabled="False"
+                  Background="#285FA3" Foreground="White" BorderBrush="#194A85"/>
+        </StackPanel>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

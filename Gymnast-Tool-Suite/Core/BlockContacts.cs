@@ -1,3 +1,4 @@
+using System.Numerics;
 namespace Gymnast_Tool_Suite.Core;
 
 // Swept separating-axis tests. A link or triangle can hit the middle of a
@@ -16,7 +17,7 @@ internal sealed class BlockContacts
             var index = model.Index();
             foreach (var item in model.Items)
             {
-                if (item.Type == "Cube") { boxes.Add((model,item)); continue; }
+                if (item.IsBlock) { if (Floor.Enabled(item)) boxes.Add((model,item)); continue; }
                 if (!Floor.Enabled(item)) continue;
                 string[] names;
                 if (item.Point) names = [item.Name];
@@ -37,7 +38,7 @@ internal sealed class BlockContacts
 
     public void Resolve(Dictionary<string,V> pose, Dictionary<string,V>? before = null,
         Func<string,bool>? mobile = null, Func<Model,Dictionary<string,V>>? other = null,
-        int? translationAxis = null)
+        int? translationAxis = null, Func<Element,Quaternion>? rotation = null)
     {
         if (!Any) return;
         Dictionary<Model,Dictionary<string,V>> world = new() { [owner] = pose };
@@ -68,7 +69,10 @@ internal sealed class BlockContacts
             {
                 var (m,cube) = boxes[i];
                 var half = Blocks.Size(cube)*.5f;
+                float rise = Blocks.Rise(cube);
                 bool moveBox = Moves(m,cube.Name);
+                var orientation = rotation?.Invoke(cube) ?? cube.Rotation;
+                var inverse = Quaternion.Conjugate(orientation);
                 for (int j=i+1;j<boxes.Count;j++)
                 {
                     var (target,box) = boxes[j];
@@ -76,7 +80,11 @@ internal sealed class BlockContacts
                     if (!moveBox && !moveOther) continue;
                     now[0] = world[target][box.Name]-world[m][cube.Name];
                     last[0] = Old(target,box.Name)-Old(m,cube.Name);
-                    V push = Contact(last[..1],now[..1],half+Blocks.Size(box)*.5f);
+                    var relative = inverse*(rotation?.Invoke(box) ?? box.Rotation);
+                    last[0] = V.Transform(last[0],inverse);
+                    now[0] = V.Transform(now[0],inverse);
+                    V push = V.Transform(Contact(last[..1],now[..1],half,rise,Blocks.Size(box)*.5f,
+                        Blocks.Rise(box),relative:relative),orientation);
                     if (push == default) continue;
                     if (group != null)
                     {
@@ -94,19 +102,19 @@ internal sealed class BlockContacts
                     bool movable = false;
                     for (int k=0;k<names.Length;k++)
                     {
-                        now[k] = world[target][names[k]]-world[m][cube.Name];
-                        last[k] = Old(target,names[k])-Old(m,cube.Name);
+                        now[k] = V.Transform(world[target][names[k]]-world[m][cube.Name],inverse);
+                        last[k] = V.Transform(Old(target,names[k])-Old(m,cube.Name),inverse);
                         movable |= Moves(target,names[k]);
                     }
                     if (!movable && !moveBox) continue;
-                    V extent = half;
+                    float radius = 0;
                     if (item.Type == "Capsule")
                     {
                         float r = item.F("Radius1",3);
-                        extent += new V(Math.Max(r,item.F("Radius2",r)));
+                        radius = Math.Max(r,item.F("Radius2",r));
                         Trim(last,item); Trim(now,item);
                     }
-                    V push = Contact(last[..names.Length],now[..names.Length],extent);
+                    V push = V.Transform(Contact(last[..names.Length],now[..names.Length],half,rise,radius:radius),orientation);
                     if (push == default) continue;
                     if (group != null)
                     {
@@ -132,17 +140,42 @@ internal sealed class BlockContacts
         pair[1] = V.Lerp(b,a,capsule.F("Margin2"));
     }
 
-    static V Contact(ReadOnlySpan<V> from, ReadOnlySpan<V> to, V half)
+    // Only the upper left corner is cut away. Its projection loses either
+    // the vertical drop or the horizontal run to the opposite top corner.
+    static float Support(V axis, V half, float rise)
     {
-        Span<V> axes = stackalloc V[13];
+        float result = V.Dot(V.Abs(axis), half);
+        return axis.X < 0 && axis.Y > 0 ? result - Math.Min(-axis.X * 2 * half.X, axis.Y * rise) : result;
+    }
+
+    static V Contact(ReadOnlySpan<V> from, ReadOnlySpan<V> to, V half, float rise,
+        V other = default, float otherRise = 0, float radius = 0, Quaternion? relative = null)
+    {
+        Span<V> axes = stackalloc V[24];
         axes[0]=V.UnitX; axes[1]=V.UnitY; axes[2]=V.UnitZ;
         int count=3;
+        V incline = new(2*half.X, rise, 0);
+        if (rise > 0) axes[count++] = new V(-rise, 2*half.X, 0);
+        var orientation = relative ?? Quaternion.Identity;
+        if (otherRise > 0) axes[count++] = V.Transform(new V(-otherRise, 2*other.X, 0),orientation);
+        if (!orientation.IsIdentity)
+        {
+            // Both sets of face normals plus the cross-products of edge directions.
+            for (int i=0;i<(otherRise>0 ? 4 : 3);i++)
+            {
+                V edge = V.Transform(i<3 ? axes[i] : new V(2*other.X,otherRise,0),orientation);
+                if (i<3) axes[count++] = edge;
+                for (int j=0;j<3;j++) axes[count++] = V.Cross(edge,axes[j]);
+                if (rise>0) axes[count++] = V.Cross(edge,incline);
+            }
+        }
         if (to.Length==3) axes[count++] = V.Cross(to[1]-to[0],to[2]-to[0]);
         if (to.Length>1)
             for (int i=0; i<(to.Length==2?1:3);i++)
             {
                 V edge = to[(i+1)%to.Length]-to[i];
                 for (int k=0;k<3;k++) axes[count++] = V.Cross(edge,axes[k]);
+                if (rise > 0) axes[count++] = V.Cross(edge,incline);
             }
         float enter = 0, exit = 1, depth = float.MaxValue;
         V overlap = default, impact = default;
@@ -150,7 +183,6 @@ internal sealed class BlockContacts
         {
             if (axes[i].LengthSquared()<1e-10f) continue;
             V axis = V.Normalize(axes[i]);
-            float extent = V.Dot(V.Abs(axis),half);
             float oldMin = float.MaxValue, oldMax = float.MinValue, min = float.MaxValue, max = float.MinValue;
             for (int k=0;k<to.Length;k++)
             {
@@ -160,9 +192,10 @@ internal sealed class BlockContacts
             }
             for (int side=0;side<2;side++)
             {
+                V normal = side==0 ? axis : -axis;
+                float extent = Support(normal,half,rise) + Support(V.Transform(-normal,Quaternion.Conjugate(orientation)),other,otherRise) + radius;
                 float start = side==0 ? extent-oldMin : extent+oldMax;
                 float end = side==0 ? extent-min : extent+max;
-                V normal = side==0 ? axis : -axis;
                 if (end<=0 && start<=0) return default;
                 if (end<depth) { depth=end; overlap=normal*end; }
                 if (start<=0)

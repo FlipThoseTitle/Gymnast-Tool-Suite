@@ -7,12 +7,12 @@ public partial class MainView
 {
     readonly Dictionary<string, Button> buttons = [];
     readonly Dictionary<string, MenuItem> checks = [];
-    static readonly string[] modes = ["Select", "Move", "Rotate", "Scale", "Node", "Edge", "Muscle", "Capsule tool", "Triangle tool", "Cube"];
+    static readonly string[] modes = ["Select", "Move", "Rotate", "Scale", "Node", "Edge", "Muscle", "Capsule tool", "Triangle tool", "Cube", "Trapezoid"];
     static readonly string[] skins = ["Onion off", "Previous frames", "Previous and next", "Continuous"];
     static readonly string[] layouts = ["1 Window", "2 Windows", "4 Windows"];
     static readonly string[] filters = ["Free selection", "Nodes only", "Edges only", "Figures only"];
     internal string filter = filters[0];
-    internal bool Allows(Element e) => filter == filters[0] || filter == e.Section + " only" || e.Type == "Cube" && filter == "Figures only";
+    internal bool Allows(Element e) => filter == filters[0] || filter == e.Section + " only" || e.IsBlock && filter == "Figures only";
     static readonly string[] toggles = ["Nodes", "Edges", "Muscles", "Triangle", "Capsule", "-", "Center of Mass", "Trajectory Path", "Angular Momentum", "Onion Skin", "Grid", "Origin Axis", "-", "Silhouette Mode", "Shadow", "-", "Show Control"];
     static Control? MenuIcon(string name)
     {
@@ -38,16 +38,22 @@ public partial class MainView
             "Duplicate" => "M4 11H1V1H10V4M5 5H15V15H5Z M10 7V13M7 10H13",
             "Select All" => "M1 5V1H5M11 1H15V5M1 11V15H5M11 15H15V11M5 5H11V11H5Z",
             "Create MacroNode" or "Figures only" => "M8 1L1 14H15Z M8 1V9L1 14M8 9L15 14",
-            "Create CenterOfMass" => "M3 8A5 5 0 1 0 13 8A5 5 0 1 0 3 8M8 0V16M0 8H16",
-            "Create Muscle" => "M2 2H14V14H2Z M2 2L14 14M2 14L14 2",
+            "Create Center Of Mass" => "M3 8A5 5 0 1 0 13 8A5 5 0 1 0 3 8M8 0V16M0 8H16",
+            "Generate Automatic Muscles…" => "M1 13L7 5 14 13M1 13H14M10 3H16M13 0V6",
+            "Create" => "M8 1V15M1 8H15",
+            "Create Cube" => "M1 4L8 1 15 4V12L8 15 1 12Z M1 4L8 7 15 4M8 7V15",
+            "Create Trapezoid" => "M1 9L11 4V14H1Z M1 9L5 6 15 1V11L11 14M11 4L15 1",
+            "Create Triangle" => "M1 14L8 2 15 14Z",
+            "Create Capsule" => "M2 10L10 2A3 3 0 0 1 14 6L6 14A3 3 0 0 1 2 10Z",
+            "Create Muscle" or "Connect All Muscles" or "Generate Skeleton Muscles" => "M2 2H14V14H2Z M2 2L14 14M2 14L14 2",
             "Toggle visibility" => "M1 8Q8 -2 15 8Q8 18 1 8Z M6 8A2 2 0 1 0 10 8A2 2 0 1 0 6 8",
             "Preferences…" => "M1 4H4M7 4H15M4 2H7V6H4Z M1 12H9M12 12H15M9 10H12V14H9Z",
             "1 Window" => "M1 2H15V14H1Z",
             "2 Windows" => "M1 2H15V14H1Z M8 2V14",
             "4 Windows" => "M1 2H15V14H1Z M8 2V14M1 8H15",
             "Free selection" => "M2 1L6 14L9 9L14 7Z",
-            "Nodes only" => "M3 8A5 5 0 1 0 13 8A5 5 0 1 0 3 8",
-            "Edges only" => "M5 11L11 5M5 12A2 2 0 1 0 5 13Z M11 3A2 2 0 1 1 11 4Z",
+            "Create Node" or "Nodes only" => "M3 8A5 5 0 1 0 13 8A5 5 0 1 0 3 8",
+            "Create Edges" or "Connect All Edges" or "Edges only" => "M5 11L11 5M5 12A2 2 0 1 0 5 13Z M11 3A2 2 0 1 1 11 4Z",
             "Keybinds" => "M1 3H15V13H1Z M3 6H5M7 6H9M11 6H13M3 8H5M7 8H9M11 8H13M5 11H11",
             "GitHub" => "M4 4V12M12 4V6Q12 9 4 9M6 3A2 2 0 1 0 6 4ZM10 3A2 2 0 1 1 10 4ZM6 12A2 2 0 1 0 6 13Z",
             "Credits" => "M5 5A3 3 0 1 0 11 5A3 3 0 1 0 5 5M2 15Q2 9 8 9Q14 9 14 15Z",
@@ -74,7 +80,8 @@ public partial class MainView
                 if (o is not string n) { m.Items.Add(o); continue; }
                 if (n == "-") { m.Items.Add(new Separator()); continue; }
                 var child = new MenuItem { Header = n };
-                if (n == "Create Muscle") ToolTip.SetTip(child, "Connect every selected node pair without an existing edge or muscle.");
+                if (title is "Create" or "Mode" or "Window" or "Display")
+                    Hints.Tool(child,n);
                 if (title != "Display") child.Icon = MenuIcon(n);
                 if (title is "Display" or "Window" or "Mode") { child.ToggleType = MenuItemToggleType.CheckBox; checks[n] = child; }
                 child.Click += (_, _) => Run(n); m.Items.Add(child);
@@ -82,7 +89,11 @@ public partial class MainView
             return m;
         }
         Menus.Items.Add(Menu("File", "New Scene", "Open…", "-", "Save", "Save as…", "-", Menu("Import", "Model…", "Add Into Model…", "Animation…"), Menu("Export", Menu("Model", "XML", "Active XML only", "OBJ", "FBX"), Menu("Animation", "Bin", "Bytes")), "-", "Quit"));
-        Menus.Items.Add(Menu("Edit", "Undo", "Redo", "-", "Cut", "Copy", "Paste", "Delete", "Duplicate", "Select All", "Toggle visibility", "-", "Create Muscle", "Create MacroNode", "Create CenterOfMass", "-", "Preferences…"));
+        Menus.Items.Add(Menu("Edit", "Undo", "Redo", "-", "Cut", "Copy", "Paste", "Delete", "Duplicate", "Select All", "Toggle visibility", "-", "Preferences…"));
+        Menus.Items.Add(Menu("Create", "Create Cube", "Create Trapezoid", "-", "Create Node", "Create MacroNode",
+            "Create Center Of Mass", "Create Edges", "Create Muscle", "Create Triangle", "Create Capsule",
+            "-", "Connect All Edges", "Connect All Muscles",
+            "-", "Generate Skeleton Muscles", "Generate Automatic Muscles…"));
         Menus.Items.Add(Menu("Window", layouts)); Menus.Items.Add(Menu("Display", toggles)); Menus.Items.Add(Menu("Mode", filters));
         Menus.Items.Add(Menu("Help", "Keybinds"));
         var version = typeof(MainView).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0];
@@ -98,6 +109,7 @@ public partial class MainView
         "M5 11A6 6 0 1 0 17 11A6 6 0 1 0 5 11Z",
         "M6 16L16 6","M6 16L16 6","M6 16L16 6",
         "M3 13L15 3 19 19Z","M2 6L11 1 20 6V16L11 21 2 16Z M2 6L11 11 20 6M11 11V21",
+        "M2 20L20 2V20Z M13 20V13H20",
         "M11 4V18M4 11H18","M4 19C4 0 18 0 18 19","M11 1V21 M18 7C23 9 21 15 11 16C1 17 -2 9 7 7M3 5L8 7 5 11","M1 18L6 4H16L21 18Z M11 4V18M4 11H18","",
         "M8 3.5A2.6 2.6 0 1 0 13.2 3.5A2.6 2.6 0 1 0 8 3.5Z M9 6L16 5Q18 5 20 10L18 11L16 8L14 8L14 13L20 19Q21 21 18 21L12 15L8 17L8 21H5V16L10 12L9 9L5 12L1 9L2 7L5 9Z",
         "M6 11A5 5 0 1 1 16 11A5 5 0 1 1 6 11 M11 0V4M11 18V22M0 11H4M18 11H22M3 3L6 6M16 16L19 19M3 19L6 16M16 6L19 3",
@@ -148,7 +160,9 @@ public partial class MainView
             int count = Array.IndexOf(skins, n) + 1;
             if (count > 0) { for (int j = 0; j < count; j++) Dot(11 + (j - (count - 1) * .5) * 5, 11, count == 3 && j != 1 ? .3 : count == 3 ? 1 : (j + 1d) / count, true); }
             var b = Btn("", () => Run(n)); b.Content = new Viewbox { Width = 17, Height = 17, Child = icon }; b.Padding = new(3);
-            ToolTip.SetTip(b, n == "Triangle tool" ? "Triangle\nChoose three nodes to create one face." : n == "Capsule tool" ? "Capsule\nHover an edge to preview and click to place. You can reuse an edge." : n.Replace(" tool", "")); buttons[n] = b; Tools.Children.Add(b); i++;
+            Hints.Tool(b,n);
+            Avalonia.Automation.AutomationProperties.SetName(b,n);
+            buttons[n] = b; Tools.Children.Add(b); i++;
         }
     }
 }

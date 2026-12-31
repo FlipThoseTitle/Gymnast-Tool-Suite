@@ -62,7 +62,7 @@ public static class MeshIO
         scene.Materials.Add(new Material { Name = "Surface" });
         var mesh = new Mesh("Model", PrimitiveType.Triangle);
         var points = model.Positions(); var index = model.Index();
-        foreach (var cube in model.Items.Where(x => x.Type == "Cube")) points.Remove(cube.Name);
+        foreach (var cube in model.Items.Where(x => x.IsBlock)) points.Remove(cube.Name);
         var ids = points.Keys.Select((k, i) => (k, i)).ToDictionary(x => x.k, x => x.i);
         mesh.Vertices.AddRange(points.Values);
         void Tri(int a, int b, int c) => mesh.Faces.Add(new Face([a, b, c]));

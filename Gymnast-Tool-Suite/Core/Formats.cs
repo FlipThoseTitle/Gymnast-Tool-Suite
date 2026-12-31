@@ -27,6 +27,7 @@ public static class Formats
                 var name=x.Name.LocalName;
                 Element e=new(){Name=name,A=x.Attributes().ToDictionary(a=>a.Name.LocalName,a=>a.Value)};
                 e.RemoveObsoleteAttributes();
+                if (bool.TryParse(e["Cloth"], out bool cloth)) e["Cloth"] = cloth ? "1" : "0";
                 if(e.F("Mass")<0)throw new InvalidDataException("Negative mass · "+name);
                 part.Items.Add(e);
             }
@@ -36,7 +37,7 @@ public static class Formats
     public static void Xml(IEnumerable<Part> parts,string path){
         var root=new XElement("Scene");
         foreach(var name in Sections)root.Add(new XElement(name,parts.SelectMany(p=>p.Items).Where(e=>e.Section==name)
-            .Select(e=>new XElement(e.Name,e.A.Where(a=>!Element.ObsoleteAttribute(a.Key)).Select(a=>new XAttribute(a.Key,a.Value))))));
+            .Select(e=>new XElement(e.Name,e.A.Where(a=>!e.ObsoleteAttribute(a.Key)).Select(a=>new XAttribute(a.Key,a.Value))))));
         foreach(var extra in parts.SelectMany(p=>p.Extra))root.Add(XElement.Parse(extra));
         root.Save(path);
     }
@@ -89,23 +90,39 @@ public static class Formats
             primary.Add(i, pose);
             if (other != null) secondary.Add(i, other);
         }
-        part.Keys = primary;
+        part.Keys = primary; part.Samples.Clear();
         part.Layer = true;
-        if (extra != null) { extra.Keys = secondary; extra.Layer = true; }
+        if (extra != null) { extra.Keys = secondary; extra.Samples.Clear(); extra.Layer = true; }
     }
-    public static void Export(Model model,Part part,string path){
-        var nodes=part.Nodes.ToArray();
-        if(nodes.Length==0||part.Keys.Count==0)throw new InvalidDataException("Key a pose on this XML layer first.");
-        using var writer=new BinaryWriter(File.Create(path));
-        int count=part.Keys.Last().Key+1;
+    public static void Export(Model model, Part part, string path)
+    {
+        Dictionary<string,V> Frame(int frame)
+        {
+            var positions = model.Positions(frame);
+            if (part.Stored(frame) is { } pose)
+                foreach (var node in part.Nodes)
+                    if (node.Type != "MacroNode" && pose.Points.TryGetValue(node.Name, out var point))
+                        positions[node.Name] = point;
+            return positions;
+        }
+        WriteAnimation(part, path, part.LastFrame + 1, Frame);
+    }
+
+    internal static void WriteAnimation(Part part, string path, int count, Func<int,Dictionary<string,V>> sample)
+    {
+        var nodes = part.Nodes.ToArray();
+        if (nodes.Length == 0 || count <= 0) throw new InvalidDataException("Key a pose on this XML layer first.");
+        using var writer = new BinaryWriter(File.Create(path));
         writer.Write(count);
-        for(int i=0;i<count;i++){
-            var pose=part.Keys.GetValueOrDefault(i);
-            writer.Write(pose?.Flag??(byte)0);writer.Write(nodes.Length);
-            var d=model.Positions(i);
-            foreach(var e in nodes){
-                var v = e.Type == "MacroNode" ? d[e.Name] : pose?.Points.GetValueOrDefault(e.Name,d[e.Name]) ?? d[e.Name];
-                writer.Write(v.X);writer.Write(v.Y);writer.Write(v.Z);
+        for (int i = 0; i < count; i++)
+        {
+            writer.Write(part.ExportFlag(i));
+            writer.Write(nodes.Length);
+            var positions = sample(i);
+            foreach (var node in nodes)
+            {
+                var v = positions[node.Name];
+                writer.Write(v.X); writer.Write(v.Y); writer.Write(v.Z);
             }
         }
     }

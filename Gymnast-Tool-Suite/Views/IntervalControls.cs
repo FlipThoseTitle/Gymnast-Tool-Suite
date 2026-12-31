@@ -4,8 +4,8 @@ public partial class MainView
 {
     readonly ComboBox interpolationField = new()
     {
-        Name = "InterpolationField", ItemsSource = new[] { "Step", "Linear", "Bézier" },
-        Width = 102, Height = 24, MinHeight = 0, Padding = new(6,0),
+        Name = "InterpolationField", ItemsSource = new[] { "Step", "Linear", "Bézier", "Fixed" },
+        Width = 150, Height = 24, MinHeight = 0, Padding = new(6,0),
         VerticalContentAlignment = VerticalAlignment.Center
     };
     readonly Button ragdollButton = new() { Name = "RagdollInterval" };
@@ -13,7 +13,8 @@ public partial class MainView
 
     void InitializeIntervalControls()
     {
-        ToolTip.SetTip(interpolationField, "Interpolation for the selected key spans or the span at the playhead.");
+        ToolTip.SetShowOnDisabled(interpolationField,true);
+        ToolTip.SetShowOnDisabled(ragdollButton,true);
         interpolationField.SelectionChanged += (_,_) =>
         {
             if (!syncingInterval && interpolationField.SelectedIndex >= 0)
@@ -62,9 +63,9 @@ public partial class MainView
     internal void SetInterpolation(Interpolation curve)
     {
         var spans = InterpolationSpans();
-        if (spans.All(i => part.Keys.Values[i].Curve == curve)) return;
+        if (spans.All(i => part.MatchesCurve(i,curve))) return;
         Record();
-        foreach (int i in spans) part.Keys.Values[i].Curve = curve;
+        part.SetCurves(spans,curve);
         Seek(scene.Frame);
         Refresh();
     }
@@ -75,17 +76,25 @@ public partial class MainView
         try
         {
             var spans = InterpolationSpans();
-            bool mixed = spans.Length > 0 && spans.Any(i => part.Keys.Values[i].Curve != part.Keys.Values[spans[0]].Curve);
+            int frame = interval.Count == 0 ? scene.Frame : interval.Min();
+            var curve = part.CurveAt(frame);
+            bool mixed = interval.Count > 1 && spans.Any(i => !part.MatchesCurve(i,curve));
             interpolationField.IsEnabled = spans.Length > 0;
-            interpolationField.PlaceholderText = mixed ? "Mixed" : "No Span";
-            interpolationField.SelectedIndex = spans.Length == 0 || mixed ? -1 : (int)part.Keys.Values[spans[0]].Curve;
+            interpolationField.PlaceholderText = mixed ? "Mixed" : "No Interpolation";
+            interpolationField.SelectedIndex = mixed || spans.Length == 0 && !part.Samples.ContainsKey(frame) ? -1 : (int)curve;
             bool all = AllRagdoll();
             bool some = !all && interval.Any(part.Ragdoll.Contains);
             ragdollButton.IsEnabled = part.Nodes.Any();
             ragdollButton.Background = all ? Brushes.DarkOrange : some ? Brush.Parse("#FFE0AB") : Brushes.Transparent;
-            ToolTip.SetTip(ragdollButton, (all ? "Clear Ragdoll Interval" : "Set Ragdoll Interval") +
-                (interval.Count == 0 ? " at the playhead" : " on selected frames") +
-                (some ? " (mixed)" : ""));
+            Hints.Set(interpolationField,"Motion between keyframes",spans.Length == 0
+                ? "Add two keyframes, then click between them to choose how the pose changes."
+                : "Step holds the first pose. Linear moves at a steady speed. Bézier smooths the motion. Fixed lets you edit each frame separately.");
+            string where = interval.Count == 0 ? "the current frame" : "the selected frames";
+            Hints.Set(ragdollButton,all ? "Clear ragdoll motion" : "Set ragdoll motion",
+                !ragdollButton.IsEnabled ? "Select a layer with nodes to let physics move the model."
+                : all ? $"Stop using ragdoll physics on {where}."
+                : (some ? "Only some frames use ragdoll motion. " : "") +
+                    $"Let physics control the pose on {where}. Turn on physics to see the result.");
         }
         finally { syncingInterval = false; }
     }

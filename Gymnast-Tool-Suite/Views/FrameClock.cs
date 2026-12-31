@@ -138,13 +138,13 @@ public partial class MainView
         nextSample = started + (Math.Floor(elapsed * rate / 1000) + 1) * 1000 / rate;
         if (!looping && firstFrame + tick >= scene.End)
         {
-            Seek(scene.End);
+            Seek(scene.End,playback:true);
             Stop();
             Inspect();
             return;
         }
         int next = (int)((firstFrame + tick) % (scene.End + 1L));
-        if (next != scene.Frame) Seek(next);
+        if (next != scene.Frame) Seek(next,playback:true);
         previewBlend = 0;
         if (!scene.Smooth || next >= scene.End) return;
         float blend = (float)(Math.Floor(elapsed * scene.Fps * 3 / 1000) - tick * 3) / 3;
@@ -157,8 +157,8 @@ public partial class MainView
             var following = m.Positions(next+1);
             foreach (var layer in m.Parts)
             {
-                if (layer.Keys.Count == 0 || layer.HoldPreview(next)) continue;
-                foreach (var n in layer.Nodes)
+                if (layer.LastFrame < 0 || layer.HoldPreview(next)) continue;
+                foreach (var n in layer.Tracks)
                     current[n.Name] = V.Lerp(current[n.Name],following[n.Name],blend);
             }
             m.FollowChildren(current);

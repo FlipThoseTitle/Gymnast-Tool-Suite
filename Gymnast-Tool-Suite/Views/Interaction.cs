@@ -11,6 +11,7 @@ internal partial class Viewport
     MarginHandle? grabbedMargin;
     Element? resizing, block;
     V blockSize;
+    float blockRise;
     float radius1, radius2;
 
     IEnumerable<MarginHandle> MarginHandles()
@@ -31,6 +32,7 @@ internal partial class Viewport
 
     bool drag, recorded, trackball, hoverBall;
     Quaternion freeRotation;
+    Dictionary<Element,Quaternion> initialRotations = [];
     Quaternion RollBall(Vector motion)
     {
         // Roll around the in-plane axis perpendicular to each drag segment.
@@ -45,7 +47,6 @@ internal partial class Viewport
     bool right, boxing, extendBox, hoverCenter, navigated;
     Rect Box => new(Math.Min(down.X, mouse.X), Math.Min(down.Y, mouse.Y), Abs(down.X - mouse.X), Abs(down.Y - mouse.Y));
     V Placement(Point p) => World(p, ui.chain.LastOrDefault()?.Position ?? (Abs(Forward.Y) > .9999f ? V.Zero : center));
-    static V Corner(int i) => new((i & 1) * 30 - 15, (i & 2) * 15 - 15, (i & 4) * 7.5f - 15);
     readonly System.Diagnostics.Stopwatch turning = new();
     float fromYaw, fromPitch, toYaw, toPitch;
     const float quarter = MathF.PI / 2;
@@ -71,9 +72,12 @@ internal partial class Viewport
         if (t == 1) { yaw = MathF.IEEERemainder(toYaw, MathF.Tau); pitch = MathF.IEEERemainder(toPitch, MathF.Tau); turning.Stop(); }
         return turning.IsRunning;
     }
+    bool PrimitiveMove => ui.tool == "Select" && ui.selected.Count == 1 && ui.selected.First().IsBlock &&
+        ui.Mode == MainView.PhysicsMode.Off;
+
     (V direction, bool free) Handle(Point p)
     {
-        if (gizmo is not Point origin || ui.selected.Count == 0 || ui.tool is not ("Move" or "Rotate" or "Scale")) return default;
+        if (gizmo is not Point origin || ui.selected.Count == 0 || !PrimitiveMove && ui.tool is not ("Move" or "Rotate" or "Scale")) return default;
         double radius = ((Vector)(p - origin)).Length;
         if (radius <= 9) return (default, true);
         double best = 5;
@@ -87,7 +91,7 @@ internal partial class Viewport
     }
     HashSet<Element> moving = [];
     Dictionary<Element, V> initial = [];
-    bool Creating => ui.tool is "Node" or "Edge" or "Muscle" or "Capsule tool" or "Triangle tool" or "Cube";
+    bool Creating => ui.tool.StartsWith("Create ", StringComparison.Ordinal) || ui.tool is "Trapezoid" or "Node" or "Edge" or "Muscle" or "Capsule tool" or "Triangle tool" or "Cube";
     static double Distance(Point p, Point a, Point b)
     {
         Vector v = b - a;
@@ -128,7 +132,7 @@ internal partial class Viewport
     {
         var rect = Box;
         bool Included(Element e) => ui.Allows(e) && e.F("Visible", 1) != 0 &&
-            (e.Type == "Cube" || Show(e.Point ? e.Type == "CenterOfMass" ? "Center of Mass" : "Nodes" : e.Section == "Edges" ? e.Type + "s" : e.Type));
+            (e.IsBlock || Show(e.Point ? e.Type == "CenterOfMass" ? "Center of Mass" : "Nodes" : e.Section == "Edges" ? e.Type + "s" : e.Type));
         foreach (var model in ui.scene.Models.OrderByDescending(m => m == ui.model))
         {
             var map = model.Index(); var pos = ui.Positions(model);
@@ -175,12 +179,14 @@ internal partial class Viewport
     }
     string? lastClickTool;
     Action? pendingSelection;
-    void SelectNested(Model m, Element x)
+    void SelectNested(Model m, Element x, bool extend)
     {
-        if (x.Type == "CenterOfMass") { ui.SelectChildren(m, x); return; }
+        if (x.Type == "CenterOfMass") { ui.SelectChildren(m, x, keep: extend ? ui.selected.ToArray() : null); return; }
         var before = ui.CaptureSelection();
         ui.selectedSources.Clear(); ui.modelSelected = false; ui.part = m.Parts.First(p => p.Items.Contains(x));
-        ui.selectedSections.Clear(); ui.selected.Clear(); ui.selected.Add(x); ui.joint = x; var map = m.Index();
+        ui.selectedSections.Clear(); ui.joint = x; var map = m.Index();
+        // Only expand the clicked branch, even when other roots are selected.
+        HashSet<Element> branch = [x];
         bool more;
         do
         {
@@ -189,9 +195,11 @@ internal partial class Viewport
             {
                 if (!map.TryGetValue(link["End1"], out var a) || !map.TryGetValue(link["End2"], out var b)) continue;
                 if (a.F("Rank") > b.F("Rank")) (a, b) = (b, a);
-                if (ui.selected.Contains(a) && b.F("Rank") > a.F("Rank")) more |= ui.selected.Add(b);
+                if (branch.Contains(a) && b.F("Rank") > a.F("Rank")) more |= branch.Add(b);
             }
         } while (more);
+        if (!extend) ui.selected.Clear();
+        ui.selected.UnionWith(branch);
         ui.RememberSelection(before);
         ui.Refresh();
     }
@@ -215,24 +223,25 @@ internal partial class Viewport
             ui.RequestFrame(this); return;
         }
         trackball = false; recorded = false; drag = false; axis = default; moving.Clear();
+        bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         bool doubleClick = buttons.IsLeftButtonPressed && e.ClickCount == 2 && lastClickTool == ui.tool;
         lastClickTool = ui.tool;
         if (doubleClick && ui.tool != "Capsule tool" && Show("Center of Mass") && ui.filter is "Free selection" or "Nodes only")
         {
             foreach (var (owner, item, point) in massTargets)
-                if (((Vector)(point - down)).Length <= 10) { pendingSelection = () => ui.SelectChildren(owner, item); break; }
+                if (((Vector)(point - down)).Length <= 10) { pendingSelection = () => ui.SelectChildren(owner, item, keep: shift && owner == ui.model ? ui.selected.ToArray() : null); break; }
             foreach (var (owner, point) in computedTargets)
-                if (((Vector)(point - down)).Length <= 10) { pendingSelection ??= () => ui.SelectChildren(owner, null); break; }
+                if (((Vector)(point - down)).Length <= 10) { pendingSelection ??= () => ui.SelectChildren(owner, null, keep: shift && owner == ui.model ? ui.selected.ToArray() : null); break; }
         }
         grabbedMargin = null; resizing = block = null;
         if (doubleClick)
         {
-            if (pendingSelection == null && Hit(down) is ({ } owner, { Point: true, Type: not "Cube" } node))
+            if (pendingSelection == null && Hit(down) is ({ } owner, { Point: true, IsBlock: false } node))
                 pendingSelection = () =>
                 {
                     if (Creating) ui.Run("Select");
                     if (ui.model != owner) ui.Activate(owner, owner.Parts.First(p => p.Items.Contains(node)), node);
-                    SelectNested(owner, node);
+                    SelectNested(owner, node, shift);
                 };
             if (pendingSelection != null) { e.Pointer.Capture(this); return; }
         }
@@ -249,12 +258,21 @@ internal partial class Viewport
         var (m, x) = transform ? (null, null) : Hit(down);
         if (Creating)
         {
+            if (ui.tool.StartsWith("Create ", StringComparison.Ordinal))
+            {
+                ui.Create(ui.tool, Placement(mouse), Right, Up);
+                return;
+            }
             if (ui.tool == "Triangle tool" && x is not { Point: true }) return;
+            if (ui.tool is "Cube" or "Trapezoid")
+            {
+                ui.Create("Create "+ui.tool,Placement(mouse));
+                return;
+            }
             ui.Record(); ui.selectedSections.Clear(); ui.selectedSources.Clear(); ui.modelSelected = false; Place(x, mouse);
             if (ui.tool is "Edge" or "Muscle" or "Capsule tool" && ui.chain.Count > 0) { drag = true; e.Pointer.Capture(this); }
             ui.Refresh(); return;
         }
-        bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         if (!transform && x != null && m != null)
         {
             if (!ui.selected.Contains(x) || shift) ui.Activate(m, m.Parts.First(p => p.Items.Contains(x)), x, shift);
@@ -274,12 +292,14 @@ internal partial class Viewport
             radius1 = cap.F("Radius1", 3);
             radius2 = cap.F("Radius2", radius1);
         }
-        if (ui.tool == "Scale" && ui.selected.Count == 1 && ui.selected.First() is { Type: "Cube" } cube)
+        if (ui.tool == "Scale" && ui.selected.Count == 1 && ui.selected.First() is { IsBlock: true } cube)
         {
-            block = cube; blockSize = Blocks.Size(cube);
+            block = cube; blockSize = Blocks.Size(cube); blockRise = Blocks.Rise(cube);
         }
         moving = ui.model.Vertices(ui.selected);
-        if (moving.Count == 0 || ui.tool is not ("Move" or "Select") && moving.Count < 2 && block == null) return;
+        if (moving.Count == 0 || ui.tool is not ("Move" or "Select") && moving.Count < 2 && block == null &&
+            !(ui.tool == "Rotate" && moving.First().IsBlock)) return;
+        initialRotations = moving.Where(n => n.IsBlock).ToDictionary(n => n,n => n.Rotation);
         // Anchor free translation at the grabbed node's depth in perspective.
         pivot = ui.tool is "Move" or "Select" && x is { Point: true } ? x.Position : ui.Pivot(moving);
         if (ui.Mode == MainView.PhysicsMode.Live)
@@ -301,6 +321,14 @@ internal partial class Viewport
             moving = drivers;
             initial = moving.ToDictionary(n => n,n => pose[n.Name]);
             pivot = initial.Values.Aggregate(V.Zero,(sum,v) => sum+v)/moving.Count;
+            if (x is { IsBlock:true } && initial.ContainsKey(x))
+            {
+                var origin = initial[x];
+                var plane = World(down,origin);
+                var eye = center - Forward*(float)(H*1.45/zoom);
+                var ray = ortho ? Forward : V.Normalize(plane-eye);
+                pivot = initial[x] = origin + Blocks.Grip(x,ui.BlockRotation(ui.model,x),plane-origin,ray);
+            }
             foreach (var (n,at) in initial) ui.Hold(ui.model,n,at,e.Timestamp);
             drag = true; e.Pointer.Capture(this); return;
         }
@@ -353,6 +381,7 @@ internal partial class Viewport
             // A screen-space fraction is nonlinear along a perspective edge.
             float s = Scale(margin.Start), t = Scale(margin.End);
             float u = margin.Value * Scale(V.Lerp(margin.Start, margin.End, margin.Value)) / t + delta;
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) u = Clamp(u, 0f, 1f);
             float denominator = (1 - u) * s + u * t;
             if (denominator > .001f * Math.Min(s, t))
                 margin.Capsule.Set(margin.Key, u * t / denominator);
@@ -369,7 +398,8 @@ internal partial class Viewport
             if (block != null)
             {
                 float delta = MathF.Exp(Clamp(amount, -6, 6)) - 1;
-                Blocks.Resize(block, blockSize * (V.One + (axis == default ? V.One : V.Abs(axis)) * delta));
+                Blocks.Scale(block, blockSize, blockRise, V.One + (axis == default ? V.One : V.Abs(axis)) * delta,
+                    e.KeyModifiers.HasFlag(KeyModifiers.Control));
                 ui.ClampEdit(ui.model,initial,block); ui.Draw(); return;
             }
             if (resizing != null)
@@ -387,6 +417,9 @@ internal partial class Viewport
         }
         if (trackball) freeRotation = RollBall(diff);
         var rot = trackball ? freeRotation : Quaternion.CreateFromAxisAngle(axis == default ? Forward : axis, amount);
+        if (ui.tool == "Rotate")
+            foreach (var (primitive,rotation) in initialRotations)
+                primitive.Rotation = Quaternion.Normalize(rot*rotation);
         V Change(V p) => ui.tool switch
         {
             "Rotate" => pivot + V.Transform(p - pivot, rot),
@@ -431,7 +464,10 @@ internal partial class Viewport
         {
             mouse = e.GetPosition(this); Place(Hit(mouse).Item2, mouse); ui.Run("Select");
         }
-        if (recorded) foreach (var p in ui.model.Parts.Where(p => p.Nodes.Any(n => initial.TryGetValue(n, out var v) && n.Position != v))) ui.CommitPose(p);
+        if (recorded)
+            foreach (var p in ui.model.Parts.Where(p => p.Tracks.Any(n =>
+                initial.TryGetValue(n,out var v) && n.Position != v ||
+                initialRotations.TryGetValue(n,out var q) && n.Rotation != q))) ui.CommitPose(p);
         bool changed = recorded || Creating;
         drag = recorded = false; e.Pointer.Capture(null);
         (hover, hoverCenter) = Handle(mouse);
@@ -441,6 +477,7 @@ internal partial class Viewport
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) { ui.ReleaseHeld(); pendingSelection = null; right = boxing = drag = false; }
     void Place(Element? hit, Point p)
     {
+        ui.part = ui.XmlTarget();
         var list = ui.part.Items; var chain = ui.chain; var names = ui.model.Index().Keys.ToHashSet();
         Element Add(string type, V pos = default, string? name = null)
         {
@@ -459,13 +496,6 @@ internal partial class Viewport
         if (hit?.Type == "Edge") { Cap(hit); chain.Clear(); ui.Run("Select"); return; }
         var location = Placement(p);
         if (ui.scene.Ground) location.Y = Max(0,location.Y);
-        if (ui.tool == "Cube")
-        {
-            if (ui.scene.Ground) location.Y = Max(15, location.Y);
-            var cube = Blocks.Create(Model.Unique(names, "Cube-"), location);
-            list.Add(cube); ui.PlaceBlock(ui.model,cube);
-            ui.selected = [cube]; ui.Run("Select"); return;
-        }
         var node = hit ?? Add("Node", location); ui.selected = [node];
         if (ui.tool == "Node" || chain.LastOrDefault() == node) return;
         if (ui.tool == "Triangle tool")
@@ -493,7 +523,7 @@ internal partial class Viewport
             if (edge == null)
             {
                 edge = Add(type); edge["End1"] = first.Name; edge["End2"] = node.Name;
-                edge.Set("Length", V.Distance(first.Position, node.Position)); edge["Fixed"] = "0"; edge["Visible"] = edge["Collisible"] = "1";
+                edge.Set("Length", V.Distance(first.Position, node.Position)); edge["Fixed"] = "0"; edge["Visible"] = "1"; edge["Collisible"] = type == "Edge" ? "1" : "0";
             }
             if (ui.tool == "Capsule tool") Cap(edge);
         }

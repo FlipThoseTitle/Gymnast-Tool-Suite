@@ -16,40 +16,45 @@ public partial class MainView
             Background = Brush.Parse(active ? "#C6DCF7" : "#CBD0D6"),
             TextTrimming = TextTrimming.CharacterEllipsis
         };
-        ToolTip.SetTip(label, text);
+        Hints.Set(label,text);
         return label;
     }
 
     static string AttributeHelp(string key) => key switch
     {
-        "Model" => "Scene model name. Each model has its own set of element names.",
-        "Sources" => "Number of files and groups in this model.",
-        "Edges" => "Number of edges and muscles in this model.",
-        "Figures" => "Number of figures in this model, including triangles and capsules.",
-        "Elements" => "Total number of nodes, links and figures in this model.",
-        "Source" => "Name of this source group in the scene and timeline.",
-        "Nodes" => "Number of points in this source, including derived nodes.",
-        "Name" => "Unique element name in the model. Renaming updates references and animation keys.",
-        "X" => "Horizontal position in centimeters.",
-        "Y" => "Vertical position in centimeters. Positive values point up.",
-        "Z" => "Depth in centimeters.",
-        "Mass" => "Node mass in kilograms. Mass cannot be negative.",
-        "Rank" => "Double-click a node to select connected nodes of increasing rank.",
-        "Fixed" => "Locks this point in place. A fixed edge locks both endpoints.",
-        "Visible" => "Show this element in the viewport. Press H to hide or show the selection.",
-        "Collisible" => "Include this element in collision handling.",
-        "Cloth" => "Simulate between animation tracks. Keys and interpolated spans control this point unless ragdoll is active.",
-        "Attenuation" => "Fraction of cloth velocity lost per 60 Hz tick outside ragdoll intervals.",
-        "Length" => "Rest length in centimeters, used by both edges and muscles during ragdoll.",
-        "NodesCount" => "Number of child nodes referenced by this element.",
-        "End1" or "End2" => "Name of the node at this end of the connection.",
-        "Node1" or "Node2" or "Node3" => "Name of the node at this triangle corner.",
-        "Edge" => "Name of the edge that defines the capsule centerline.",
-        "Radius1" or "Radius2" => "Radius in centimeters at this end of the capsule.",
-        "Margin1" or "Margin2" => "Fraction of the edge from this endpoint toward the opposite end. A negative value extends the capsule.",
-        _ when key.StartsWith("LCC") => "Weight of the matching child node. Negative weights are allowed. Another weight adjusts to keep the total at one.",
-        _ when key.StartsWith("ChildNode") => "Name of a node referenced by the selected point.",
-        _ => "XML attribute retained on export. Its behavior in the game is unknown."
+        "Model" => "Give this model a name you can recognize in the hierarchy.",
+        "Sources" => "How many files and groups belong to this model.",
+        "Edges" => "How many edges and muscles connect points in this model.",
+        "Figures" => "How many shapes, such as triangles and capsules, belong to this model.",
+        "Elements" => "The total number of objects in this model.",
+        "Source" => "Change the name shown in the hierarchy and timeline.",
+        "Nodes" => "Counts points in this group, including points that follow other nodes.",
+        "Name" => "Choose a unique name within this model. Links and keyframes update automatically.",
+        "X" => "Position along the horizontal X axis in centimeters.",
+        "Y" => "Height in centimeters. Increase it to move up.",
+        "Z" => "Position along the depth axis in centimeters.",
+        "SizeX" => "Width in centimeters. Enter a number greater than zero.",
+        "SizeY" => "Height in centimeters. Enter a number greater than zero.",
+        "SizeZ" => "Depth in centimeters. Enter a number greater than zero.",
+        "Mass" => "Set the mass of each node in kilograms. Use zero or a positive number.",
+        "Rank" => "Double-click a node to select its branch. The selection follows connections from lower to higher ranks.",
+        "Fixed" => "Lock a node or both ends of an edge in place. Press F to switch this on or off.",
+        "Visible" => "Show or hide this object in the scene. Press H to switch visibility.",
+        "Collisible" => "Let this object collide with other objects. Press C to switch collisions on or off.",
+        "Cloth" => "Let physics move this node when animation does not control it. Cloth nodes appear red.",
+        "Attenuation" => "Slow cloth motion outside ragdoll frames. Use 0 for no slowing or 1 to clear the previous speed each step.",
+        "BodyPart" or "Bodypart" => "Choose which body part this edge represents in Shadow Fight 2.",
+        "Defense" => "Choose the defense used for this body part in Shadow Fight 2.",
+        "Length" => "Distance in centimeters that this link tries to keep between its two nodes during physics.",
+        "NodesCount" => "How many other nodes this point uses to find its position.",
+        "End1" or "End2" => "Enter the node name for this end of the link.",
+        "Node1" or "Node2" or "Node3" => "Enter the node name for this corner of the triangle.",
+        "Edge" => "Enter the name of the edge or muscle the capsule follows.",
+        "Radius1" or "Radius2" => "Distance from the center to the surface at this end of the capsule, in centimeters.",
+        "Margin1" or "Margin2" => "0 starts at this end. 1 reaches the other end. Negative values extend outward. Hold Shift while dragging the white dot to stay within 0–1.",
+        _ when key.StartsWith("LCC") => "Set how much the matching child node affects this point. Another weight adjusts so the total stays at 1. Negative values are allowed.",
+        _ when key.StartsWith("ChildNode") => "The name of a node that helps position this point.",
+        _ => "This value is saved in the XML. Its effect in the game is unknown."
     };
 
     // Keep a single pointer capture and one undo entry for the whole gesture.
@@ -139,6 +144,8 @@ public partial class MainView
         Fields.Children.Clear();
         // A focus change can update selected before a text edit commits.
         var targets = selected.ToHashSet();
+        if (targets.Count == 0 && !modelSelected && part.Primitive is { } primitive && selectedSources.Count <= 1)
+            targets.Add(primitive);
         var current = targets.LastOrDefault();
         var masses = new NodeMass(targets);
         bool batch = targets.Count > 1;
@@ -171,15 +178,21 @@ public partial class MainView
             };
             if (axis) coordinates[key] = editor;
             string help = total
-                ? $"Combined kilograms of {masses.Count} selected nodes. Editing this total divides it equally among them."
+                ? $"Total mass of {masses.Count} selected nodes in kilograms. Changing it divides the mass equally."
                 : AttributeHelp(key);
             bool numeric = set != null && !Element.Reference(key) && key is not ("Name" or "Model" or "Source") &&
                 double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
-            if (modelSelected && key == "Nodes") help = "All points in this model, including derived nodes.";
-            if (translate && set != null) help += "\nDrag the label to move the selection together. Type a coordinate to align all selected points.";
-            string hint = help + (set == null ? "\nRead only." : numeric ? "\nEnter arithmetic such as 500 + 5, or drag the label horizontally. Hold Shift for fine adjustment." : "");
-            ToolTip.SetTip(label, hint);
-            ToolTip.SetTip(editor, help + "\n" + (mixed ? "Mixed values. Enter a value to apply it to all selected objects." : text));
+            if (modelSelected && key == "Nodes") help = "Counts all points in this model, including points that follow other nodes.";
+            string heading = title ?? key;
+            if (key is "SizeX" or "SizeY" or "SizeZ") heading = $"Size along {title}";
+            if (key.StartsWith("LCC")) heading = $"Child weight ({key})";
+            if (set == null) heading += " (read only)";
+            string hint = translate ? "Drag the label to move the group together. Enter a value to line up all selected points."
+                : "Drag the label left or right. Hold Shift for smaller changes.";
+            Hints.Set(label,heading,numeric ? help + "\n" + hint : help);
+            string edit = set == null ? "" : mixed ? "One entry changes all selected objects."
+                : numeric ? "Enter a number or a calculation such as 10 + 5." : "Press Enter to apply or Esc to cancel.";
+            Hints.Set(editor,heading,edit.Length == 0 ? help : help + "\n" + edit);
             Grid.SetColumn(editor, 1);
             grid.Children.Add(label);
             grid.Children.Add(editor);
@@ -190,7 +203,7 @@ public partial class MainView
             void Commit(string before)
             {
                 if (axis)
-                    foreach (var layer in owner.Parts.Where(p => p.Nodes.Any(targets.Contains))) CommitPose(layer);
+                    foreach (var layer in owner.Parts.Where(p => p.Tracks.Any(targets.Contains))) CommitPose(layer);
                 if (scene.Save() != before) PushUndo(before, beforeSelection!);
                 Dispatcher.UIThread.Post(Refresh);
             }
@@ -309,7 +322,7 @@ public partial class MainView
                 Children = { MenuIcon("Delete")!, new TextBlock { Text = "Delete model", VerticalAlignment = VerticalAlignment.Center } }
             };
             delete.Foreground = Brush.Parse("#8B1818");
-            ToolTip.SetTip(delete, "Remove this model and all its source groups from the scene.");
+            Hints.Set(delete,"Delete model","Remove this model and everything inside it from the scene.");
             Fields.Children.Add(delete);
             return;
         }
@@ -329,18 +342,18 @@ public partial class MainView
                     Orientation = Orientation.Horizontal, Spacing = 8,
                     Children = { MenuIcon(command)!, new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center } }
                 };
-                ToolTip.SetTip(button, hint);
+                Hints.Set(button,title.TrimEnd('…'),hint);
                 actions.Children.Add(button);
             }
-            ImportButton("Import model…", "Model…", "Load a model from XML, OBJ or FBX");
-            ImportButton("Add Into Model…", "Add Into Model…", $"Add a source to {owner.Name}");
-            if (!source.IsPlaceholder) ImportButton("Import animation…", "Animation…", $"Load an animation for {owner.Name} / {source.Name}");
+            ImportButton("Import model…", "Model…", "Open an XML, OBJ or FBX file as a model.");
+            ImportButton("Add Into Model…", "Add Into Model…", $"Add a file to {owner.Name} without creating another model.");
+            if (!source.IsPlaceholder) ImportButton("Import animation…", "Animation…", $"Load motion from a Bin or Bytes file for {source.Name} in {owner.Name}.");
             Fields.Children.Add(actions);
             return;
         }
 
         var x = current;
-        if (targets.All(t => t.Type == "Cube"))
+        if (targets.All(t => t.IsBlock))
         {
             foreach (var group in new[] { "Position (cm)", "Dimensions (cm)" })
             {
@@ -353,18 +366,34 @@ public partial class MainView
                     {
                         if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) ||
                             !float.IsFinite(v) || size && v <= 0) throw new InvalidDataException("Dimensions must be positive.");
-                        foreach (var cube in targets) cube.Set(key,v);
+                        foreach (var cube in targets)
+                        {
+                            if (!size || cube.Type != "Trapezoid") { cube.Set(key,v); continue; }
+                            var original = Blocks.Size(cube);
+                            float rise = Blocks.Rise(cube);
+                            if (axis == 'Y') cube.Set(key, Math.Max(rise + .005f, v));
+                            else
+                            {
+                                V factor = V.One;
+                                int i = "XYZ".IndexOf(axis);
+                                factor[i] = v / original[i];
+                                Blocks.Scale(cube, original, rise, factor, false);
+                            }
+                        }
                         if (size) foreach (var cube in targets) ClampEdit(owner,edited:cube);
                     }, axis.ToString(), CommonValue(targets,key) == null);
                 }
             }
+            Fields.Children.Add(Caption("Physics"));
+            Options(["Fixed","Collisible"]);
             if (batch) return;
             var convert = Btn("Convert to XML mesh", () =>
             {
                 Record();
-                selected = Blocks.Convert(owner,source,x).ToHashSet();
+                selected = [.. Blocks.Convert(owner,source,x)];
                 show.Add("Triangle"); Refresh();
             });
+            Hints.Set(convert,"Convert to XML mesh","Replace this solid shape with editable nodes and triangles. It will stop behaving as a single block.");
             convert.Classes.Add("importAction");
             convert.Margin = new(6);
             Fields.Children.Add(convert);
@@ -417,7 +446,7 @@ public partial class MainView
         var toggles = flags.Where(k => targets.All(t => t[k] is "0" or "1")).ToArray();
         bool ShowAttribute(string key)
         {
-            if (key is "Type" or "Mass" || Element.ObsoleteAttribute(key) || toggles.Contains(key)) return false;
+            if (key is "Type" or "Mass" || x.ObsoleteAttribute(key) || toggles.Contains(key)) return false;
             if (!batch) return true;
             // Connections and child weights depend on each object's topology.
             if (Element.Reference(key) || key is "NodesCount" || key.StartsWith("LCC")) return false;
@@ -480,51 +509,58 @@ public partial class MainView
             }
         }
 
-        Grid options = new() { ColumnDefinitions = new("*,*") };
-        int i = 0;
-        foreach (string key in toggles)
+        Options(toggles);
+
+        void Options(string[] properties)
         {
-            var state = CommonValue(targets,key);
-            var toggle = Btn("", () =>
+            Grid options = new() { ColumnDefinitions = new("*,*") };
+            int i = 0;
+            foreach (string key in properties)
             {
-                Record();
-                foreach (var item in targets) item[key] = state == "1" ? "0" : "1";
-                Refresh();
-            });
-            toggle.HorizontalAlignment = HorizontalAlignment.Stretch;
-            toggle.HorizontalContentAlignment = HorizontalAlignment.Left;
-            toggle.Height = 21;
-            toggle.Padding = new(5, 0);
-            var marker = new Border
+                var state = CommonValue(targets,key);
+                var toggle = Btn("", () =>
+                {
+                    Record();
+                    foreach (var item in targets) item[key] = state == "1" ? "0" : "1";
+                    Refresh();
+                });
+                toggle.HorizontalAlignment = HorizontalAlignment.Stretch;
+                toggle.HorizontalContentAlignment = HorizontalAlignment.Left;
+                toggle.Height = 21;
+                toggle.Padding = new(5, 0);
+                var marker = new Border
+                {
+                    Width = 12, Height = 12, BorderBrush = Brush.Parse("#59616A"), BorderThickness = new(1),
+                    Background = state != "0" ? Brush.Parse("#1C4C84") : Brushes.White,
+                    Child = state != "0" ? new TextBlock { Text = state == null ? "−" : "✓", Foreground = Brushes.White, FontSize = 10, FontWeight = FontWeight.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } : null
+                };
+                toggle.Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, Spacing = 5,
+                    Children = { marker, new TextBlock { Text = key, Foreground = Brushes.Black, VerticalAlignment = VerticalAlignment.Center } }
+                };
+                string description = !x.IsBlock ? AttributeHelp(key) : key == "Fixed"
+                    ? "Keep this primitive in place during physics. Press F to toggle Fixed."
+                    : "Block other objects and collide with the ground. Press C to toggle Collisible.";
+                if (key == "Fixed" && targets.Any(t => !t.Point && t.Type != "Edge"))
+                    description = "Change the Fixed setting saved in the XML. Only fixed edges lock both endpoints.";
+                var status = state switch { "1" => "on", "0" => "off", _ => "mixed" };
+                Hints.Set(toggle,$"{key} ({status})",description +
+                    (state == null ? "\nClick to turn this on for all selected objects." : ""));
+                if (i % 2 == 0) options.RowDefinitions.Add(new RowDefinition(21, GridUnitType.Pixel));
+                Grid.SetColumn(toggle, i % 2);
+                Grid.SetRow(toggle, i / 2);
+                options.Children.Add(toggle);
+                i++;
+            }
+            if (properties.Length > 0)
             {
-                Width = 12, Height = 12, BorderBrush = Brush.Parse("#59616A"), BorderThickness = new(1),
-                Background = state != "0" ? Brush.Parse("#1C4C84") : Brushes.White,
-                Child = state != "0" ? new TextBlock { Text = state == null ? "−" : "✓", Foreground = Brushes.White, FontSize = 10, FontWeight = FontWeight.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } : null
-            };
-            toggle.Content = new StackPanel
-            {
-                Orientation = Orientation.Horizontal, Spacing = 5,
-                Children = { marker, new TextBlock { Text = key, Foreground = Brushes.Black, VerticalAlignment = VerticalAlignment.Center } }
-            };
-            ToolTip.SetTip(toggle, AttributeHelp(key) + "\n" + (state switch
-            {
-                null => "Mixed. Click to enable for all selected objects.",
-                "1" => "On",
-                _ => "Off"
-            }));
-            if (i % 2 == 0) options.RowDefinitions.Add(new RowDefinition(21, GridUnitType.Pixel));
-            Grid.SetColumn(toggle, i % 2);
-            Grid.SetRow(toggle, i / 2);
-            options.Children.Add(toggle);
-            i++;
-        }
-        if (toggles.Length > 0)
-        {
-            if (batch) Fields.Children.Insert(1,options);
-            else Fields.Children.Add(options);
+                if (batch) Fields.Children.Insert(1,options);
+                else Fields.Children.Add(options);
+            }
         }
         if (selected.Count == 1 && x.Type == "Node")
-            foreach (var group in owner.Parts.Where(p => !p.Items.Contains(x) && p.Nodes.Any() && p.Nodes.All(n => n.Type == "Node") && p.Keys.Count == 0))
+            foreach (var group in owner.Parts.Where(p => !p.Items.Contains(x) && p.Nodes.Any() && p.Nodes.All(n => n.Type == "Node") && p.LastFrame < 0))
             {
                 Fields.Children.Add(Btn("Attach " + group.Name + " to this node", () =>
                 {
@@ -568,7 +604,7 @@ public partial class MainView
         {
             if (p.Anchor != null && gone.Contains(p.Anchor)) { p.Anchor = null; p.Offsets.Clear(); }
             foreach (var name in gone) p.Offsets.Remove(name);
-            p.Items.RemoveAll(x => gone.Contains(x.Name)); foreach (var key in p.Keys.Values) foreach (var name in gone) key.Points.Remove(name);
+            p.Items.RemoveAll(x => gone.Contains(x.Name)); foreach (var key in p.AllPoses) foreach (var name in gone) key.Points.Remove(name);
         }
     }
     void Edit(string n)
@@ -579,48 +615,21 @@ public partial class MainView
             Record();
             selectedSections.Clear(); selectedSources.Clear(); modelSelected = false; joint = null;
         }
-        if (n == "Create Muscle")
-        {
-            var muscles = model.MissingMuscles(selected);
-            if (muscles.Count == 0) { show.Add("Muscles"); return; }
-            BeginEdit();
-            chain.Clear();
-            part.Items.AddRange(muscles);
-            show.Add("Muscles");
-            Refresh();
-            return;
-        }
-        if (n is "Create MacroNode" or "Create CenterOfMass")
-        {
-            var nodes = selected.Where(x => x.Type == "Node").ToArray();
-            if (nodes.Length == 0) throw new InvalidDataException("Select one or more regular nodes first.");
-            if (n == "Create MacroNode" && nodes.Length > 4) throw new InvalidDataException("Select up to four nodes.");
-            BeginEdit(); var type = n == "Create MacroNode" ? "MacroNode" : "CenterOfMass";
-            var taken = model.Index().Keys.ToHashSet();
-            var name = type == "CenterOfMass" && !taken.Contains("COM") ? "COM" : Model.Unique(taken, type + "-");
-            var mass = nodes.Sum(x => x.F("Mass", 1));
-            var pos = nodes.Aggregate(V.Zero, (v, x) => v + x.Position * (mass > 0 && type == "CenterOfMass" ? x.F("Mass", 1) / mass : 1f / nodes.Length));
-            var point = Element.Create(name, "Node", pos); point["Type"] = type; point.Set("NodesCount", nodes.Length);
-            if (type == "MacroNode") point.SetChildren(nodes);
-            else
-            {
-                point.Set("Mass", mass);
-                show.Add("Center of Mass");
-                for (int i = 1; i <= nodes.Length; i++) point["ChildNode" + i] = nodes[i - 1].Name;
-            }
-            part.Items.Add(point); selected = [point]; model.Apply(); Refresh(); return;
-        }
         if (n is "Copy" or "Cut" or "Duplicate")
         {
             var group = selected.Union(model.Vertices(selected)).ToHashSet();
             foreach (var e in selected.Where(e => e.Type == "Capsule")) if (model.Index().TryGetValue(e["Edge"], out var link)) group.Add(link);
-            clipboard = model.Items.Where(group.Contains).Select(x => new Element { Name = x.Name, A = new(x.A), MacroOffset = x.MacroOffset }).ToList();
+            clipboard = model.Items.Where(group.Contains).Select(x => new Element { Name = x.Name, A = new(x.A), MacroOffset = x.MacroOffset, Orientation = x.Orientation }).ToList();
             if (n == "Copy") return;
         }
         BeginEdit(); chain.Clear();
         if (n is "Cut" or "Delete")
         {
+            var primitives = model.Parts.Where(p => p.Primitive is { } b && selected.Contains(b)).ToArray();
             RemoveElements(model, selected);
+            foreach (var p in primitives) model.Parts.Remove(p);
+            if (model.Parts.Count == 0) model.Parts.Add(new());
+            if (!model.Parts.Contains(part)) part = model.Parts[0];
             selected.Clear();
         }
         else
@@ -630,9 +639,11 @@ public partial class MainView
             selected.Clear();
             foreach (var x in clipboard)
             {
-                Element copy = new() { Name = map[x.Name], A = new(x.A), MacroOffset = x.MacroOffset }; copy.Remap(map);
+                Element copy = new() { Name = map[x.Name], A = new(x.A), MacroOffset = x.MacroOffset, Orientation = x.Orientation }; copy.Remap(map);
                 if (copy.Point) copy.Position += V.UnitX * 10;
-                selected.Add(copy); part.Items.Add(copy);
+                selected.Add(copy);
+                if (copy.IsBlock) part = AddPrimitive(copy);
+                else { part = XmlTarget(); part.Items.Add(copy); }
             }
         }
         model.Apply(); Refresh();

@@ -10,6 +10,7 @@ public partial class MainView
     readonly Dictionary<Model,Simulation> simulations = [];
     readonly Dictionary<Model,Simulation.Cache> predictions = [];
     CancellationTokenSource? baking;
+    Task? calculation;
     double lastPhysics;
     bool syncingPhysics;
 
@@ -66,6 +67,11 @@ public partial class MainView
         bool live = Mode == PhysicsMode.Live, baked = Mode == PhysicsMode.Precomputed;
         LiveButton.Background = live ? Brush.Parse("#D5E8FF") : Brush.Parse("#F2F3F5");
         BakeButton.Background = baked ? Brush.Parse("#D5E8FF") : Brush.Parse("#F2F3F5");
+        Hints.Set(LiveButton, live ? "Turn off real-time physics" : "Turn on real-time physics",
+            live ? "Stop the live simulation and return to your edited poses." : "See motion as you drag objects. This preview does not create keyframes.");
+        Hints.Set(BakeButton, baked ? "Turn off calculated physics" : "Turn on calculated physics",
+            baked ? "Before turning this off, select the frames you want to keep. Right-click the timeline and choose Bake Ragdoll to Keyframes."
+                : "Calculate motion so you can revisit any frame. Bin and Bytes exports include calculated node motion through the last keyframe or ragdoll frame, whichever comes later.");
         PhysicsStatus.IsVisible = baked && baking != null;
         syncingPhysics = false;
     }
@@ -81,21 +87,21 @@ public partial class MainView
     {
         baking?.Cancel(); baking = null;
         liveMotion.Clear(); contactCache.Clear(); barriers.Clear(); simulations.Clear(); predictions.Clear();
-        if (scene.Models.Any(m => m.Items.Any(e => e.Type == "Cube")))
+        if (scene.Models.Any(m => m.Items.Any(e => e.IsBlock)))
             foreach (var m in scene.Models) barriers[m] = new BlockContacts(scene,m);
         if (Mode == PhysicsMode.Live)
         {
             lastPhysics = clock.Elapsed.TotalMilliseconds;
             foreach (var m in scene.Models)
-                simulations.Add(m,new Simulation(m,true) { OtherPose = other =>
+                simulations.Add(m,new Simulation(m,true) { OtherRotation = LiveRotation, OtherPose = other =>
                     simulations.TryGetValue(other,out var state) && state.Display.Count > 0 ? state.Display : other.Positions() });
             Schedule();
         }
-        if (Mode == PhysicsMode.Precomputed) Precompute();
+        calculation = Mode == PhysicsMode.Precomputed ? Precompute() : null;
         SyncPhysics();
     }
 
-    async void Precompute()
+    async Task Precompute()
     {
         var original = scene.Models.ToArray();
         var snapshot = scene.Save();
@@ -106,7 +112,7 @@ public partial class MainView
             var results = await Task.Run(() =>
             {
                 var data = SceneData.Read(snapshot);
-                return data.Models.Select(m => Simulation.Bake(data,m,job.Token)).ToArray();
+                return Simulation.BakeAll(data,job.Token);
             }, job.Token);
             if (job.IsCancellationRequested) return;
             for (int i=0;i<original.Length;i++) predictions[original[i]] = results[i];
@@ -136,6 +142,24 @@ public partial class MainView
             for (int i=0;i<steps;i++) sim.Step(pose,scene.Frame,1f/60,scene,previewBlend > 0);
         }
         UpdateFrame();
+    }
+
+    internal System.Numerics.Quaternion BlockRotation(Model owner, Element block)
+    {
+        if (predictions.TryGetValue(owner,out var cache) && cache.Blocks.ContainsKey(block.Name))
+            return cache.Rotation(block.Name,scene.Frame,previewBlend);
+        if (simulations.TryGetValue(owner,out var sim)) return sim.Rotation(block);
+        if (previewBlend > 0 && owner.Parts.FirstOrDefault(p => p.Primitive == block) is { } layer &&
+            layer.LastFrame >= 0 && !layer.HoldPreview(scene.Frame))
+            return System.Numerics.Quaternion.Slerp(layer.RotationAt(scene.Frame),layer.RotationAt(scene.Frame+1),previewBlend);
+        return block.Rotation;
+    }
+
+    System.Numerics.Quaternion LiveRotation(Element block)
+    {
+        foreach (var (owner,sim) in simulations)
+            if (owner.Parts.Any(p => p.Items.Contains(block))) return sim.Rotation(block);
+        return block.Rotation;
     }
 
     internal void Hold(Model m, Element n, V position, ulong timestamp)
@@ -181,27 +205,68 @@ public partial class MainView
     {
         if (!barriers.TryGetValue(m,out var world)) return;
         var index = RenderIndex(m);
-        world.Resolve(pose,before,name => index[name].Type != "Cube");
+        world.Resolve(pose,before,name => !index[name].IsBlock);
+    }
+
+    internal async Task ExportAnimation(string path)
+    {
+        var owner = model;
+        var source = part;
+        if (Mode != PhysicsMode.Precomputed)
+        {
+            Formats.Atomic(path, p => Formats.Export(owner, source, p));
+            return;
+        }
+
+        // Never silently fall back to authored keys while the preview is baking.
+        var pending = calculation ?? throw new InvalidOperationException("Physics calculation is unavailable.");
+        await pending;
+        if (pending != calculation || !predictions.TryGetValue(owner, out var cache))
+            throw new InvalidOperationException("Physics changed during export. Retry after calculation finishes.");
+
+        // Ragdoll affects the entire model, even when marked on another XML layer.
+        int last = owner.Parts.SelectMany(p => p.Ragdoll).Where(f => f <= scene.End).DefaultIfEmpty(-1).Max();
+        last = Math.Max(last, source.LastFrame);
+        if (last < 0 && source.Nodes.Any(n => n.F("Cloth") != 0)) last = scene.End;
+        Formats.Atomic(path, p => Formats.WriteAnimation(source,p,last + 1,frame => BakedPose(owner,cache,frame)));
+    }
+
+    Dictionary<string,V> BakedPose(Model owner, Simulation.Cache cache, int frame)
+    {
+        var pose = owner.Positions(frame);
+        if (scene.Ground)
+            foreach (var n in owner.Items.Where(n => n.Point))
+                pose[n.Name] = Floor.Limit(n,pose[n.Name],Contacts(owner));
+        return ResolvePose(owner,pose,cache,frame,0);
     }
 
     internal Dictionary<string,V> DisplayPose(Model m)
     {
+        if (MusclePreviewOpen) return m.Positions();
         if (simulations.TryGetValue(m,out var sim) && sim.Display.Count != 0) return sim.Display;
         var pose = sampled.TryGetValue(m,out var values) ? values : m.Positions();
-        if (predictions.TryGetValue(m,out var cache))
+        var cache = predictions.GetValueOrDefault(m);
+        return ResolvePose(m, cache == null ? pose : new(pose), cache, scene.Frame, previewBlend);
+    }
+
+    // Binary export uses the same integer-frame positions as the viewport.
+    Dictionary<string,V> ResolvePose(Model m, Dictionary<string,V> pose, Simulation.Cache? cache, int frame, float blend)
+    {
+        if (cache != null)
         {
-            pose = new(pose);
-            cache.Read(scene.Frame,pose,previewBlend);
-            if (previewBlend > 0 && !m.Parts.Any(layer => layer.Ragdoll.Contains(scene.Frame)))
-                foreach (var layer in m.Parts.Where(p => p.HoldPreview(scene.Frame)))
-                    foreach (var n in layer.Nodes.Where(n => n.Type == "Node" && (n.F("Cloth") == 0 || layer.Drives(n.Name,scene.Frame))))
-                        pose[n.Name] = n.Position;
+            cache.Read(frame,pose,blend);
+            if (blend > 0 && !m.Parts.Any(layer => layer.Ragdoll.Contains(frame)))
+                foreach (var layer in m.Parts.Where(p => p.HoldPreview(frame)))
+                    foreach (var n in layer.Nodes.Where(n => n.Type == "Node" && (n.F("Cloth") == 0 || layer.Drives(n.Name,frame))))
+                        if (!cache.IsHeld(n.Name,frame)) pose[n.Name] = n.Position;
             m.FollowChildren(pose);
         }
-        BlockPose(m,pose);
+        // The bake already resolved contacts using oriented shapes across all
+        // models. Reapplying the static boxes here would move the cached pose.
+        else BlockPose(m,pose);
         if (scene.Ground)
             foreach (var n in m.Items)
-                if (n.Point && Contacts(m).Contains(n.Name) && pose[n.Name].Y < Floor.Height(n))
+                if (n.Point && !(cache != null && n.IsBlock) && Contacts(m).Contains(n.Name) && pose[n.Name].Y < Floor.Height(n))
                     pose[n.Name] = Floor.Limit(n,pose[n.Name],Contacts(m));
         return pose;
     }
