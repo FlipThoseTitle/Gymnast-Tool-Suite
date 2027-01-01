@@ -9,6 +9,8 @@ public partial class MainView
         VerticalContentAlignment = VerticalAlignment.Center
     };
     readonly Button ragdollButton = new() { Name = "RagdollInterval", Background = Brushes.Transparent };
+    static readonly IBrush ragdollOrange = Brush.Parse("#E76B00");
+    internal bool CanSetRagdoll => part.Nodes.Any() || part.Primitive is {} block && block.F("Fixed",1)==0;
     bool syncingInterval;
 
     void InitializeIntervalControls()
@@ -24,7 +26,7 @@ public partial class MainView
         ragdollButton.Content = new Avalonia.Controls.Shapes.Path
         {
             Data = Geometry.Parse("M10 2A1.6 1.6 0 1 1 6.8 2A1.6 1.6 0 1 1 10 2 M1 3L4 6L8 5L12 7L15 4 M8 5L7 10L3 12L1 15 M7 10L12 11L14 15"),
-            Stroke = Brush.Parse("#E76B00"), StrokeThickness = 1.6, Width = 17, Height = 17
+            Stroke = ragdollOrange, StrokeThickness = 1.6, Width = 17, Height = 17
         };
         ragdollButton.Click += (_,_) => SetRagdoll(!AllRagdoll());
     }
@@ -33,7 +35,7 @@ public partial class MainView
 
     internal void SetRagdoll(bool enabled)
     {
-        if (!part.Nodes.Any()) return;
+        if (!CanSetRagdoll) return;
         IEnumerable<int> frames = interval.Count == 0 ? [scene.Frame] : interval;
         if (!frames.Any(f => part.Ragdoll.Contains(f) != enabled)) return;
         Record();
@@ -84,13 +86,15 @@ public partial class MainView
             interpolationField.SelectedIndex = mixed || spans.Length == 0 && !part.Samples.ContainsKey(frame) ? -1 : (int)curve;
             bool all = AllRagdoll();
             bool some = !all && interval.Any(part.Ragdoll.Contains);
-            ragdollButton.IsEnabled = part.Nodes.Any();
+            ragdollButton.IsEnabled = CanSetRagdoll;
+            if (ragdollButton.Content is Avalonia.Controls.Shapes.Path icon)
+                icon.Stroke = ragdollButton.IsEnabled ? ragdollOrange : Brushes.Gray;
             Hints.Set(interpolationField,"Motion between Keyframes",spans.Length == 0
                 ? "Add two keyframes, then click between them to choose how the pose changes."
                 : "Linear turns connected nodes at a constant rate. Bézier smooths the motion. Step holds a pose and Fixed lets you edit each frame separately.");
             string where = interval.Count == 0 ? "the current frame" : "the selected frames";
             Hints.Set(ragdollButton,all ? "Clear Ragdoll Motion" : "Set Ragdoll Motion",
-                !ragdollButton.IsEnabled ? "Select a layer with nodes to let physics move the model."
+                !ragdollButton.IsEnabled ? "Select a layer with nodes or turn off Fixed on a primitive."
                 : all ? $"Stop using ragdoll physics on {where}."
                 : (some ? "Only some frames use ragdoll motion. " : "") +
                     $"Let physics control the pose on {where}. Turn on physics to see the result.");

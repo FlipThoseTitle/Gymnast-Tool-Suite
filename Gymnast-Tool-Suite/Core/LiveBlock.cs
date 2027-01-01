@@ -36,13 +36,13 @@ internal sealed class LiveBlock
         Align(start?.Position ?? block.Position,start?.Rotation ?? block.Rotation);
     }
 
-    internal void Align(V position, Quaternion rotation)
+    internal void Align(V position, Quaternion rotation, bool clearMotion = false)
     {
         Origin=position;
         Rotation=rotation;
         for (int i=0;i<8;i++)
         {
-            V motion=current[i]-previous[i];
+            V motion=clearMotion ? V.Zero : current[i]-previous[i];
             current[i]=position+V.Transform(local[i],rotation);
             previous[i]=current[i]-motion;
         }

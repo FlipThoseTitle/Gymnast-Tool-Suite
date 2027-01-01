@@ -111,11 +111,13 @@ internal partial class Viewport
     bool PrimitiveMove => ui.tool == "Select" && ui.selected.Count == 1 && ui.selected.First().IsBlock &&
         ui.Mode == MainView.PhysicsMode.Off;
 
-    (V direction, bool free) Handle(Point p)
+    (V direction, bool free, PlaneHandle plane) Handle(Point p)
     {
         if (gizmo is not Point origin || !PreviewGizmo && (ui.selected.Count == 0 || !PrimitiveMove && ui.tool is not ("Move" or "Rotate" or "Scale"))) return default;
         double radius = ((Vector)(p - origin)).Length;
-        if (radius <= 9) return (default, true);
+        if (radius <= 9) return (default, true, default);
+        foreach (var area in planes)
+            if (area.Contains(p)) return (default,false,area);
         double best = 5;
         V direction = default;
         foreach (var h in handles)
@@ -123,7 +125,7 @@ internal partial class Viewport
             double distance = Distance(p, h.start, h.end);
             if (distance < best) { direction = h.axis; best = distance; }
         }
-        return (direction, direction == default && ui.tool == "Rotate" && (radius <= BallRadius || Abs(radius - OuterRadius) < 4));
+        return (direction, direction == default && ui.tool == "Rotate" && (radius <= BallRadius || Abs(radius - OuterRadius) < 4),default);
     }
     HashSet<Element> moving = [];
     Dictionary<Element, V> initial = [];
@@ -184,7 +186,7 @@ internal partial class Viewport
             if (hits.Length == 0) continue;
             ui.SelectGroup(model, hits, extendBox); return;
         }
-        if (!extendBox) ui.Activate(ui.model, ui.part);
+        if (!extendBox) ui.SelectGroup(ui.model, []);
     }
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
@@ -262,7 +264,7 @@ internal partial class Viewport
             else Turn(delta);
             ui.RequestFrame(this); return;
         }
-        trackball = false; recorded = false; drag = false; axis = default; moving.Clear();
+        trackball = false; recorded = false; drag = false; axis = default; plane = default; moving.Clear();
         if (PreviewGizmo && e.KeyModifiers!=KeyModifiers.None) { e.Handled=true; return; }
         if (!shortcut && BeginPreviewMove(e)) { e.Handled = true; return; }
         if (!shortcut && BeginTrail(e)) return;
@@ -296,8 +298,8 @@ internal partial class Viewport
                     e.Pointer.Capture(this); return;
                 }
         var handle = Handle(down);
-        bool transform = shortcut || handle.free || handle.direction != default;
-        if (!shortcut) axis = handle.direction;
+        bool transform = shortcut || handle.free || handle.direction != default || handle.plane != default;
+        if (!shortcut) { axis = handle.direction; plane = handle.plane; }
         var (m, x) = transform ? (null, null) : Hit(down);
         if (Creating)
         {
@@ -418,9 +420,9 @@ internal partial class Viewport
         {
             var h = Handle(mouse);
             bool ball = h.free && ui.tool == "Rotate" && gizmo is Point origin && ((Vector)(mouse - origin)).Length <= BallRadius;
-            if (hover != h.direction || hoverCenter != h.free || hoverBall != ball)
+            if (hover != h.direction || hoverCenter != h.free || hoverBall != ball || hoverPlane != h.plane)
             {
-                (hover, hoverCenter) = h;
+                (hover, hoverCenter, hoverPlane) = h;
                 hoverBall = ball;
                 ui.RequestFrame(this);
             }
@@ -430,7 +432,7 @@ internal partial class Viewport
         pendingSelection = null;
         if (ui.Mode == MainView.PhysicsMode.Live)
         {
-            V motion = World(mouse,pivot)-World(down,pivot);
+            V motion = plane != default ? PlaneDelta(mouse) : World(mouse,pivot)-World(down,pivot);
             if (axis != default) motion = V.Dot(axis,motion)*axis;
             foreach (var (n,at) in initial) ui.Hold(ui.model,n,at+motion,e.Timestamp);
             return;
@@ -456,6 +458,7 @@ internal partial class Viewport
         }
         foreach (var (x, v) in initial) if (x.Position != v) x.Position = v;
         V shift = MoveDelta(mouse);
+        V planeScale = plane != default && ui.tool == "Scale" ? PlaneScale(mouse) : V.One;
         var start = down - P(pivot); var end = mouse - P(pivot);
         float amount = (float)(mouse.X - down.X - mouse.Y + down.Y) * .012f;
         if (ui.tool == "Scale")
@@ -464,8 +467,9 @@ internal partial class Viewport
             if (block != null)
             {
                 float delta = MathF.Exp(Clamp(amount, -6, 6)) - 1;
-                Blocks.Scale(block, blockSize, blockRise, V.One + (axis == default ? V.One : V.Abs(axis)) * delta,
-                    e.KeyModifiers.HasFlag(KeyModifiers.Control));
+                Blocks.Scale(block, blockSize, blockRise, plane != default ? planeScale :
+                    V.One + (axis == default ? V.One : V.Abs(axis)) * delta,
+                    plane != default || e.KeyModifiers.HasFlag(KeyModifiers.Control));
                 ui.ClampEdit(ui.model,initial,block); ui.Draw(); return;
             }
             if (resizing != null)
@@ -485,6 +489,7 @@ internal partial class Viewport
         V Change(V p) => ui.tool switch
         {
             "Rotate" => pivot + V.Transform(p - pivot, rot),
+            "Scale" when plane != default => pivot + (p-pivot)*planeScale,
             "Scale" => p + (axis == default ? p - pivot : V.Dot(p - pivot, axis) * axis) * (MathF.Exp(Clamp(amount, -6, 6)) - 1),
             _ => p + shift
         };
@@ -540,7 +545,7 @@ internal partial class Viewport
         {
             boxing = false; e.Pointer.Capture(null);
             if (((Vector)(mouse - down)).Length > 3) BoxSelect();
-            else if (!extendBox) ui.Activate(ui.model, ui.part);
+            else if (!extendBox) ui.SelectGroup(ui.model, []);
             ui.RequestFrame(this); return;
         }
         if (e.InitialPressMouseButton == MouseButton.Middle && !drag) return;
@@ -561,7 +566,7 @@ internal partial class Viewport
                 initialRotations.TryGetValue(n,out var q) && n.Rotation != q))) ui.CommitPose(p);
         bool changed = recorded || Creating;
         drag = recorded = false; e.Pointer.Capture(null);
-        (hover, hoverCenter) = Handle(mouse);
+        (hover, hoverCenter, hoverPlane) = Handle(mouse);
         hoverBall = hoverCenter && ui.tool == "Rotate" && gizmo is Point origin && ((Vector)(mouse - origin)).Length <= BallRadius;
         if (changed) ui.Refresh(); else ui.Draw();
     }

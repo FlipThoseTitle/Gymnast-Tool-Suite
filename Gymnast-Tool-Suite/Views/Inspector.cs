@@ -144,7 +144,7 @@ public partial class MainView
         Fields.Children.Clear();
         // A focus change can update selected before a text edit commits.
         var targets = selected.ToHashSet();
-        if (targets.Count == 0 && !modelSelected && part.Primitive is { } primitive && selectedSources.Count <= 1)
+        if (targets.Count == 0 && !modelSelected && part.Primitive is { } primitive && selectedSources.Contains(part))
             targets.Add(primitive);
         var current = targets.LastOrDefault();
         var masses = new NodeMass(targets);

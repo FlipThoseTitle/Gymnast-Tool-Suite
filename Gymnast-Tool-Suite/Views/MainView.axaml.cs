@@ -280,7 +280,7 @@ public partial class MainView : UserControl
         {
             // A ragdoll overrides even a key on its final frame. The next key
             // on this layer ends the hold or the interpolation from that pose.
-            var ragdoll = model.Parts.SelectMany(p => p.Ragdoll).Order().ToArray();
+            var ragdoll = part.Ragdoll.Order().ToArray();
             int next = 0;
             foreach (int frame in targets)
             {

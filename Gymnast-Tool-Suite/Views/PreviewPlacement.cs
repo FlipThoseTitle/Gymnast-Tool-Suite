@@ -9,15 +9,23 @@ public partial class MainView
     internal bool PreviewSelected { get; private set; }
     internal Viewport? PreviewCamera;
     Dictionary<string,V>? displayedSource, displayedPose;
+    float displayedBlend;
 
     internal Dictionary<string,V>? DisplayPreview(int frame)
     {
         var raw = PreviewPose(frame);
-        if (raw == null || PreviewOffset == default) return raw;
-        if (raw != displayedSource)
+        if (raw == null) return null;
+        var next = frame == scene.Frame && previewBlend > 0 ? PreviewPose(frame+1) : null;
+        float blend = next == null ? 0 : previewBlend;
+        if (blend == 0 && PreviewOffset == default) return raw;
+        if (raw != displayedSource || blend != displayedBlend)
         {
             displayedSource = raw;
-            displayedPose = raw.ToDictionary(p=>p.Key,p=>p.Value+PreviewOffset);
+            displayedBlend = blend;
+            displayedPose ??= new(raw.Count);
+            displayedPose.Clear();
+            foreach (var (name,point) in raw)
+                displayedPose[name] = (next == null ? point : V.Lerp(point,next[name],blend)) + PreviewOffset;
         }
         return displayedPose;
     }
@@ -114,20 +122,21 @@ internal partial class Viewport
         if (ui.tool is not ("Select" or "Move") || e.KeyModifiers!=KeyModifiers.None ||
             ui.DisplayPreview(ui.scene.Frame) is not {} pose || ui.PreviewGeometry is not {} geometry) return false;
         var handle=Handle(down);
-        if (!PreviewGizmo && (handle.free || handle.direction!=default)) return false;
-        if (!handle.free && handle.direction==default && !HitPreview(down,pose,geometry))
+        if (!PreviewGizmo && (handle.free || handle.direction!=default || handle.plane!=default)) return false;
+        if (!handle.free && handle.direction==default && handle.plane==default && !HitPreview(down,pose,geometry))
         {
             if (ui.PreviewSelected)
             {
                 ui.SetPreviewOffset(ui.PreviewOffset,false);
-                gizmo=null; handles.Clear();
-                return true;
+                gizmo=null; handles.Clear(); planes.Clear();
+                return false;
             }
             return false;
         }
         offsetAtPress=ui.PreviewOffset;
         ui.SetPreviewOffset(offsetAtPress,true);
         axis=handle.direction;
+        plane=handle.plane;
         pivot=PreviewPivot();
         previewPointer=e.Pointer;
         e.Pointer.Capture(this);
@@ -142,6 +151,7 @@ internal partial class Viewport
 
     V MoveDelta(Point at)
     {
+        if (plane!=default) return PlaneDelta(at);
         V delta=World(at,pivot)-World(down,pivot);
         return axis==default ? delta : axis*V.Dot(axis,delta)/Max(.04f,1-MathF.Pow(V.Dot(axis,Forward),2));
     }
@@ -152,6 +162,7 @@ internal partial class Viewport
         previewPointer=null;
         if (!keep && PreviewGizmo) ui.SetPreviewOffset(offsetAtPress,true);
         axis=default;
+        plane=default;
         if (pointer.Captured==this) pointer.Capture(null);
         ui.RequestFrame(this);
     }

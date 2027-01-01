@@ -1,0 +1,38 @@
+<linker>
+  <!-- AssimpNetter 6.0.6 is rooted in SelfContained.pubxml. Restrict exceptions
+       to its internal reflection sites, leaving other trim warnings enabled. -->
+  <assembly fullname="AssimpNetter">
+    <type fullname="Assimp.Unmanaged.AssimpLibrary">
+      <method name="CreateInstance">
+        <!-- GetNestedTypes enumerates Functions' delegate types. Their inherited
+             Delegate methods are never invoked by name by the native loader. -->
+        <attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute">
+          <argument>Trimming</argument>
+          <argument>IL2026</argument>
+        </attribute>
+        <attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute">
+          <argument>Trimming</argument>
+          <argument>IL2111</argument>
+        </attribute>
+      </method>
+    </type>
+    <type fullname="Assimp.NativeCustomMarshalerAttribute">
+      <method name=".ctor">
+        <parameter name="type">
+          <attribute fullname="System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembersAttribute">
+            <argument type="System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes">1</argument>
+          </attribute>
+        </parameter>
+      </method>
+    </type>
+    <type fullname="Assimp.MemoryHelper">
+      <method name="MarshalStructure">
+        <!-- All native structures and their constructors are in the rooted library. -->
+        <attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute">
+          <argument>Trimming</argument>
+          <argument>IL2091</argument>
+        </attribute>
+      </method>
+    </type>
+  </assembly>
+</linker>

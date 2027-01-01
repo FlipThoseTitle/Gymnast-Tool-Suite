@@ -85,12 +85,12 @@ public partial class MainView
     {
         Stop(); Mode = mode;
         if (mode == PhysicsMode.Live && tool is not ("Select" or "Move")) { tool = "Select"; chain.Clear(); }
-        ResetPhysics(); Draw();
+        ResetPhysics(keepAuto:true); Draw();
     }
 
-    void ResetPhysics()
+    void ResetPhysics(bool keepAuto = false)
     {
-        InvalidateAuto();
+        if (!keepAuto) InvalidateAuto();
         baking?.Cancel(); baking = null;
         liveMotion.Clear(); contactCache.Clear(); barriers.Clear(); simulations.Clear(); primitiveOwners.Clear(); predictions.Clear();
         if (scene.Models.Any(m => m.Items.Any(e => e.IsBlock)))
@@ -259,7 +259,8 @@ public partial class MainView
     {
         if (!barriers.TryGetValue(m,out var world)) return;
         var index = RenderIndex(m);
-        world.Resolve(pose,before,name => !index[name].IsBlock && index[name].F("Fixed") == 0);
+        world.Resolve(pose,before,name => !index[name].IsBlock && index[name].F("Fixed") == 0 &&
+            (Mode != PhysicsMode.Off || index[name].F("Cloth") == 0));
     }
 
     internal async Task ExportAnimation(string path)
@@ -278,8 +279,7 @@ public partial class MainView
         if (pending != calculation || !predictions.TryGetValue(owner, out var cache))
             throw new InvalidOperationException("Physics changed during export. Retry after calculation finishes.");
 
-        // Ragdoll affects the entire model, even when marked on another XML layer.
-        int last = owner.Parts.SelectMany(p => p.Ragdoll).Where(f => f <= scene.End).DefaultIfEmpty(-1).Max();
+        int last = source.Ragdoll.Where(f => f <= scene.End).DefaultIfEmpty(-1).Max();
         last = Math.Max(last, source.LastFrame);
         if (last < 0 && source.Nodes.Any(n => n.F("Cloth") != 0)) last = scene.End;
         if (source.Layer && source.Primitive is {} block && cache.Blocks.ContainsKey(block.Name))
@@ -312,8 +312,8 @@ public partial class MainView
         if (cache != null)
         {
             cache.Read(frame,pose,blend);
-            if (blend > 0 && !m.Parts.Any(layer => layer.Ragdoll.Contains(frame)))
-                foreach (var layer in m.Parts.Where(p => p.HoldPreview(frame)))
+            if (blend > 0)
+                foreach (var layer in m.Parts.Where(p => !p.Ragdoll.Contains(frame) && p.HoldPreview(frame)))
                     foreach (var n in layer.Nodes.Where(n => n.Type == "Node" && (n.F("Cloth") == 0 || layer.Drives(n.Name,frame))))
                         if (!cache.IsHeld(n.Name,frame)) pose[n.Name] = n.Position;
             m.FollowChildren(pose);

@@ -11,7 +11,7 @@ public partial class MainView
     AutoPhysicsPass.Options? previewScope;
     string? autoMessage;
     bool AutoOpen => previewScope != null;
-    bool AutoLayer => Mode == PhysicsMode.Off && part.Anchor == null && part.Nodes.Any();
+    bool AutoLayer => part.Anchor == null && part.Nodes.Any();
     internal bool CanSetSupport => AutoLayer && SupportNodes().Any();
     IEnumerable<Element> SupportNodes() => selected.Where(n => n.Type=="Node" && n.F("Fixed")==0 &&
         n.Name is not ("Camera" or "DetectorH" or "DetectorV") && part.Items.Contains(n));
@@ -115,7 +115,7 @@ public partial class MainView
         bool held = can && AllSupported();
         supportButton.Classes.Set("active",held);
         Hints.Set(supportButton,held ? "Clear Fulcrum Point" : "Set Fulcrum Point",
-            !can ? "Select an unfixed node on the active layer with simulation off." :
+            !can ? "Select an unfixed node on the active, unanchored layer." :
             "Use selected frames or the current frame. Click again to release. Right-click the timeline to restore automatic detection.");
     }
 
@@ -166,7 +166,6 @@ public partial class MainView
 
     string? AutoProblem()
     {
-        if (Mode!=PhysicsMode.Off) return "Turn off real-time or calculated physics first.";
         if (!AutoLayer || part.LastFrame<=part.FirstFrame) return "Choose a character layer with at least two animated frames.";
         var (a,b)=AutoRange();
         if (b<=a || interval.Count>0 && interval.Count!=interval.Max()-interval.Min()+1)
@@ -177,7 +176,7 @@ public partial class MainView
         return null;
     }
 
-    bool StaleAuto => supportPart!=null && (part!=supportPart || Mode!=PhysicsMode.Off ||
+    bool StaleAuto => supportPart!=null && (part!=supportPart ||
         previewScope is { } old && (AutoRange()!=(old.From,old.To) || AutoProblem()!=null ||
             old.Secondary && !old.Selection.SetEquals(SupportNodes().Select(n=>n.Name))));
 
@@ -272,7 +271,7 @@ public partial class MainView
     {
         if (StaleAuto) { CloseAuto(); return; }
         if (!ApplyAuto.IsEnabled || previewScope is not {} scope || autoResult?.Motion is not {} motion ||
-            part!=supportPart || Mode!=PhysicsMode.Off) return;
+            part!=supportPart) return;
         Stop();
         var staged=motion.Select((pose,i)=>(pose,i)).ToDictionary(p=>p.i+scope.From,p=>p.pose);
         InvalidateAuto();
@@ -301,11 +300,17 @@ internal partial class Viewport
         }
         var pins=ui.ContactsAt(f);
         if (pins?.Count>0 || ui.part.Fulcrums.ContainsKey(f))
+        {
+            var displayed = ui.Mode == MainView.PhysicsMode.Off ? null :
+                models.FirstOrDefault(entry => entry.model == ui.model).positions;
             foreach (var n in ui.part.Nodes.Where(n=>ui.Supported(n.Name,f)))
             {
-                var p=P((pins?.GetValueOrDefault(n.Name,n.Position) ?? n.Position) + (pose!=null ? ui.PreviewOffset : V.Zero));
+                var point = displayed?.GetValueOrDefault(n.Name,n.Position) ??
+                    pins?.GetValueOrDefault(n.Name,n.Position) ?? n.Position;
+                var p=P(point + (pose!=null ? ui.PreviewOffset : V.Zero));
                 c.DrawEllipse(null,new Pen(Brushes.White,4),p,7,7);
                 c.DrawEllipse(null,supportRing,p,7,7);
             }
+        }
     }
 }

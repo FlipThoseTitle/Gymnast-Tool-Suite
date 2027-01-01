@@ -11,7 +11,12 @@ internal static class PoseConstraints
         HashSet<string>? floor, BlockContacts? blocks, Element? pivot = null, bool editing = false,
         HashSet<Element>? movable = null, bool preserveSample = false)
     {
-        var nodes = model.Items.Where(n => n.Point && !n.IsBlock).ToArray();
+        // Scrubbing writes the solved pose back to the model. Leave cloth at
+        // its sampled position and omit its links so it cannot pull the rig.
+        // Explicit edits and correction passes still choose their own nodes.
+        bool sampling = !editing && movable == null;
+        var nodes = model.Items.Where(n => n.Point && !n.IsBlock &&
+            !(sampling && n.Type == "Node" && n.F("Cloth") != 0)).ToArray();
         var ids = nodes.Select((n,i) => (n.Name,i)).ToDictionary(x => x.Name,x => x.i);
         var target = nodes.Select(n => pose[n.Name]).ToArray();
         var points = (V[])target.Clone();

@@ -384,13 +384,13 @@ public class Model
     }
     public Dictionary<string, V> Positions(int frame = -1) => Positions(frame, new());
 
-    internal Dictionary<string, V> Positions(int frame, Dictionary<string, V> d, RagdollPose? recovery = null)
+    internal Dictionary<string, V> Positions(int frame, Dictionary<string, V> d, Dictionary<Part,RagdollPose>? recovery = null)
     {
         d.Clear();
         foreach (var part in Parts)
             foreach (var node in part.Items)
                 if (node.Point) d.Add(node.Name, node.Position);
-        if (frame >= 0) foreach (var p in Parts) p.Sample(frame, d, recovery);
+        if (frame >= 0) foreach (var p in Parts) p.Sample(frame, d, recovery?.GetValueOrDefault(p));
         FollowAttachments(d);
         return d;
     }
@@ -558,6 +558,10 @@ public class Model
         Apply();
     }
 }
+[JsonSourceGenerationOptions(IncludeFields = true)]
+[JsonSerializable(typeof(SceneData))]
+internal partial class SceneJsonContext : JsonSerializerContext;
+
 public class SceneData
 {
     public List<Model> Models { get; set; } = [new()];
@@ -568,11 +572,10 @@ public class SceneData
     public int End { get; set; } = 99;
     public const int DefaultFps = 20;
     public int Fps { get; set; } = DefaultFps;
-    static readonly JsonSerializerOptions options = new() { IncludeFields = true };
-    public string Save() => JsonSerializer.Serialize(this, options);
+    public string Save() => JsonSerializer.Serialize(this, SceneJsonContext.Default.SceneData);
     public static SceneData Read(string text)
     {
-        var s = JsonSerializer.Deserialize<SceneData>(text, options) ?? throw new InvalidDataException();
+        var s = JsonSerializer.Deserialize(text, SceneJsonContext.Default.SceneData) ?? throw new InvalidDataException();
         if (!text.Contains("\"Models\"") || s.Models.Count == 0 || s.End < 0 || s.Fps is < 1 or > 240) throw new InvalidDataException("Invalid GTS scene.");
         foreach (var m in s.Models)
         {

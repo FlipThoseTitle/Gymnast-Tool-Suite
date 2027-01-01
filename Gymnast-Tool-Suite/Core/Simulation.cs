@@ -123,18 +123,21 @@ internal sealed class Simulation
     readonly Part?[] clothLayer;
     readonly V[] lastKeyPosition, releaseVelocity;
     int lastFrame = -1;
-    readonly HashSet<int> ragdollFrames;
+    readonly Part[] ragdollLayers;
     // A baked interval ends with a virtual step key for each simulated point.
     readonly Dictionary<string,V> carried = [];
     readonly Dictionary<string,Part> layers;
     readonly Dictionary<string,V> timelinePose = [];
     int preparedFrame = -1;
-    RagdollPose? recovery;
+    readonly Dictionary<Part,RagdollPose> recovery = [];
     readonly Dictionary<int,(V Target, V Speed, double Time)> heldPoints = [];
     readonly Dictionary<string,int> ids;
 
     readonly Dictionary<int,LiveBlock> bodies = [];
     readonly Dictionary<Element,Part> blockLayers;
+    // A loose primitive without an interval retains its continuous simulation.
+    bool SimulateBlock(int id, int frame) => !blockLayers.TryGetValue(nodes[id],out var layer) ||
+        layer.Ragdoll.Count == 0 || layer.Ragdoll.Contains(frame);
     int currentFrame;
     internal Func<Element,System.Numerics.Quaternion>? OtherRotation;
     internal System.Numerics.Quaternion Rotation(Element item) =>
@@ -148,7 +151,7 @@ internal sealed class Simulation
         continuingCloth = false;
         lastFrame = -1;
         anchorFrame = preparedFrame = -1;
-        recovery = null;
+        recovery.Clear();
         carried.Clear();
         lastPose.Clear();
         for (int i=0;i<nodes.Length;i++)
@@ -156,9 +159,17 @@ internal sealed class Simulation
             // A scrub moves the anchors. Keep the live particle and its motion
             // history unless the destination pose explicitly controls it.
             if (scrubFrame is int frame && wasDynamic[i] && clothLayer[i] is { } layer &&
-                nodes[i].F("Fixed") == 0 && (ragdollFrames.Contains(frame) || !layer.Drives(nodes[i].Name,frame)))
+                nodes[i].F("Fixed") == 0 && (layer.Ragdoll.Contains(frame) || !layer.Drives(nodes[i].Name,frame)))
                 continuingCloth = true;
-            else if (!bodies.ContainsKey(i))
+            else if (bodies.TryGetValue(i,out var body))
+            {
+                if (blockLayers.TryGetValue(nodes[i],out var source) && source.Ragdoll.Count > 0)
+                {
+                    previous[i] = position[i] = pose[nodes[i].Name];
+                    body.Align(position[i],source.RotationAt(scrubFrame ?? 0),clearMotion:true);
+                }
+            }
+            else
             {
                 previous[i] = position[i] = pose[nodes[i].Name];
                 velocity[i] = releaseVelocity[i] = V.Zero;
@@ -207,7 +218,7 @@ internal sealed class Simulation
         this.model = model;
         this.live = live;
         contacts = Floor.Contacts(model.Items);
-        ragdollFrames = model.Parts.SelectMany(p => p.Ragdoll).ToHashSet();
+        ragdollLayers = model.Parts.Where(p => p.Ragdoll.Count > 0 && p.Nodes.Any()).ToArray();
         nodes = model.Items.Where(e => e.Point).ToArray();
         layers = model.Parts.SelectMany(p => p.Nodes.Select(n => (n.Name, Layer:p)))
             .ToDictionary(x => x.Name,x => x.Layer);
@@ -227,7 +238,7 @@ internal sealed class Simulation
                 if (!nodes[i].IsBlock || nodes[i].F("Fixed",1)!=0) continue;
                 var layer = blockLayers.GetValueOrDefault(nodes[i]);
                 var start = bakeBlocks ? layer?.PhysicsStart : null;
-                if (layer is { LastFrame: >= 0 } && start == null) continue;
+                if (layer is { LastFrame: >= 0, Ragdoll.Count: 0 } && start == null) continue;
                 bodies.Add(i,new LiveBlock(nodes[i],start));
                 position[i] = bodies[i].Origin;
             }
@@ -304,18 +315,28 @@ internal sealed class Simulation
     internal Dictionary<string,V> PrepareFrame(int frame, Cache? cache = null)
     {
         if (frame == preparedFrame) return timelinePose;
-        if (ragdollFrames.Contains(frame) || frame != preparedFrame+1)
+        if (frame != preparedFrame+1)
         {
-            recovery = null;
+            recovery.Clear();
             carried.Clear();
         }
-        else if (frame>0 && ragdollFrames.Contains(frame-1))
+        else foreach (var layer in ragdollLayers)
         {
-            foreach (var n in nodes)
+            // Intervals can overlap or end on different frames. Hold and
+            // recover only the layer that has just left its own interval.
+            if (layer.Ragdoll.Contains(frame))
+            {
+                if (recovery.Remove(layer))
+                    foreach (var node in layer.Nodes) carried.Remove(node.Name);
+                continue;
+            }
+            if (frame == 0 || !layer.Ragdoll.Contains(frame-1)) continue;
+            var points = new Dictionary<string,V>();
+            foreach (var n in layer.Nodes)
                 if ((n.Type=="Node" || n.Type=="CenterOfMass" && n.Name=="COM" && pivot>=0) &&
                     n.F("Fixed")==0 && Display.TryGetValue(n.Name,out var value))
-                    carried[n.Name]=value;
-            recovery = new(frame-1,new(carried));
+                    points[n.Name]=carried[n.Name]=value;
+            recovery[layer] = new(frame-1,points);
         }
         preparedFrame=frame;
         model.Positions(frame,timelinePose,recovery);
@@ -340,13 +361,12 @@ internal sealed class Simulation
         // The editor displays exact keys, unlike Vector's midpoint-buffered
         // animation. Project onto the editor's current subframe, including holds.
         float t = Math.Clamp(((long)tick*scene.Fps+phase-(long)(frame-1)*TickRate)/(float)TickRate,0,1);
-        bool interpolate = advance && t < 1 && frame > 0 && clothLinks.Length != 0 &&
-            !ragdollFrames.Contains(frame) && !ragdollFrames.Contains(frame-1);
+        bool interpolate = advance && t < 1 && frame > 0 && clothLinks.Length != 0;
         if (interpolate)
         {
             if (anchorFrame != frame)
             {
-                model.Positions(frame-1,priorPose);
+                model.Positions(frame-1,priorPose,recovery);
                 anchorFrame = frame;
             }
             foreach (var (name,value) in priorPose) anchors[name]=value;
@@ -358,7 +378,7 @@ internal sealed class Simulation
     internal void ShowAnimated(Dictionary<string,V> pose)
     {
         for (int i=0;i<nodes.Length;i++)
-            if (!heldPoints.ContainsKey(i) && (wasDriven[i] && recovery==null ||
+            if (!heldPoints.ContainsKey(i) && (wasDriven[i] && !recovery.ContainsKey(layers[nodes[i].Name]) ||
                 nodes[i].Type == "Node" && nodes[i].F("Fixed") != 0))
                 Display[nodes[i].Name]=pose[nodes[i].Name];
         foreach (var macro in macros)
@@ -373,16 +393,13 @@ internal sealed class Simulation
     {
         currentFrame = frame;
         if (needsContacts) obstacles ??= new BlockContacts(scene,model);
-        bool ragdoll = ragdollFrames.Contains(frame);
-        var sample = interpolated && !ragdoll && frame != lastFrame ? model.Positions(frame) : pose;
+        bool anyRagdoll = ragdollLayers.Any(layer => layer.Ragdoll.Contains(frame));
+        var sample = interpolated && frame != lastFrame ? model.Positions(frame) : pose;
         // Live playback can start directly on the first marked frame, or
         // skip the preceding sample. Reconstruct only the incoming keys.
-        bool entering = ragdoll && frame != lastFrame && frame > 0 && !ragdollFrames.Contains(frame-1);
-        var incoming = live && entering && lastFrame != frame-1 ? model.Positions(frame-1) : null;
-        var prior = incoming != null && frame > 1 && !ragdollFrames.Contains(frame-2)
-            ? model.Positions(frame-2) : null;
-        var missed = live && !ragdoll && frame > 0 && frame != lastFrame && frame != lastFrame+1 &&
-            !ragdollFrames.Contains(frame-1) ? model.Positions(frame-1) : null;
+        bool skipped = live && frame > 0 && frame != lastFrame && frame != lastFrame+1;
+        var missed = skipped ? model.Positions(frame-1) : null;
+        var prior = skipped && anyRagdoll && frame > 1 ? model.Positions(frame-2) : null;
         if (obstacles?.Any==true)
             for (int i=0;i<nodes.Length;i++) lastPose[nodes[i].Name] = Display.GetValueOrDefault(nodes[i].Name,position[i]);
         for (int i = 0; i < nodes.Length; i++)
@@ -392,7 +409,17 @@ internal sealed class Simulation
             {
                 previous[i] = position[i];
                 // Frame zero is the authored starting transform, before gravity.
-                if (advance && (live || frame > 0)) body.Step(dt,scene);
+                if (!SimulateBlock(i,frame))
+                {
+                    // Follow keyed animation, or hold the last physical pose
+                    // until the next interval on an unanimated shape.
+                    var source = blockLayers[n];
+                    if (source.LastFrame >= 0 || lastFrame < 0 || frame < lastFrame)
+                        body.Align(pose[n.Name],source.RotationAt(frame),clearMotion:true);
+                    else if (source.Ragdoll.Contains(lastFrame))
+                        body.Align(body.Origin,body.Rotation,clearMotion:true);
+                }
+                else if (advance && (live || frame > 0)) body.Step(dt,scene);
                 position[i] = body.Origin;
                 continue;
             }
@@ -404,6 +431,8 @@ internal sealed class Simulation
                 continue;
             }
             V target = pose[n.Name];
+            var owner = layers[n.Name];
+            bool ragdoll = owner.Ragdoll.Contains(frame);
             bool clothDriven = !ragdoll && clothLayer[i] is { } layer &&
                 (carried.ContainsKey(n.Name) || layer.Drives(n.Name,frame));
             bool held = heldPoints.TryGetValue(i,out var handle) && !clothDriven;
@@ -411,9 +440,10 @@ internal sealed class Simulation
             bool active = n.Type == "Node" && n.F("Fixed") == 0 &&
                 (ragdoll || clothLayer[i] != null && !driven);
             // Measure motion once per timeline frame, independent of solver substeps.
-            if (active && !held && incoming != null && !(continuingCloth && wasDynamic[i]))
+            if (ragdoll && active && !held && missed != null && !owner.Ragdoll.Contains(frame-1) &&
+                !(continuingCloth && wasDynamic[i]))
             {
-                V start = incoming[n.Name], before = prior?[n.Name] ?? start;
+                V start = missed[n.Name], before = prior != null && !owner.Ragdoll.Contains(frame-2) ? prior[n.Name] : start;
                 position[i] = start;
                 velocity[i] = (start-before)*scene.Fps;
                 wasDynamic[i] = true;
@@ -429,7 +459,7 @@ internal sealed class Simulation
                 V key = sample[n.Name];
                 releaseVelocity[i] = wasDriven[i] && frame == lastFrame + 1
                     ? (key-lastKeyPosition[i])*scene.Fps : V.Zero;
-                if (missed != null && (clothLayer[i]?.Drives(n.Name,frame-1) ?? true))
+                if (missed != null && !owner.Ragdoll.Contains(frame-1) && (clothLayer[i]?.Drives(n.Name,frame-1) ?? true))
                 {
                     V before = missed[n.Name];
                     releaseVelocity[i] = (key-before)*scene.Fps;
@@ -457,11 +487,12 @@ internal sealed class Simulation
         }
         // A new clip can start far from the XML bind pose. Fit loose cloth
         // without advancing time or turning that displacement into velocity.
-        if (!ragdoll && lastFrame < 0 && !continuingCloth && clothLinks.Length != 0)
+        if (lastFrame < 0 && !continuingCloth && clothLinks.Length != 0)
         {
             for (int pass=0;pass<16;pass++)
                 foreach (var link in clothLinks)
-                    link.Solve(position,mobile[link.A],mobile[link.B]);
+                    link.Solve(position,mobile[link.A] && clothLayer[link.A]?.Ragdoll.Contains(frame) == false,
+                        mobile[link.B] && clothLayer[link.B]?.Ragdoll.Contains(frame) == false);
             for (int i=0;i<nodes.Length;i++)
                 if (mobile[i]) previous[i]=position[i];
         }
@@ -469,7 +500,6 @@ internal sealed class Simulation
         lastFrame = frame;
         // Cloth links must follow the simulated skeleton, even when their
         // macro endpoint belongs to another animation layer.
-        if (advance && ragdoll && hasMacroLinks) UpdateMacros();
         // ModelLine.Iterative projects both endpoints about the same mass
         // center once per tick. A pinned endpoint keeps its share unapplied.
         if (advance)
@@ -478,7 +508,8 @@ internal sealed class Simulation
                 for (int i=0;i<nodes.Length;i++)
                     if (!mobile[i] && !nodes[i].IsBlock && !heldPoints.ContainsKey(i))
                         position[i]=attachment[nodes[i].Name];
-            foreach (var link in ragdoll ? links : clothLinks)
+            if (anyRagdoll && hasMacroLinks) UpdateMacros();
+            foreach (var link in anyRagdoll ? links : clothLinks)
                 if (mobile[link.A] || mobile[link.B])
                     link.Solve(position,mobile[link.A],mobile[link.B]);
             if (attachment != null)
@@ -488,7 +519,7 @@ internal sealed class Simulation
             if (obstacles?.Any==true)
             {
                 for (int i=0;i<nodes.Length;i++) Display[nodes[i].Name] = position[i];
-                bool Mobile(string name) => mobile[ids[name]] || (live || frame > 0) && bodies.ContainsKey(ids[name]) ||
+                bool Mobile(string name) => mobile[ids[name]] || (live || frame > 0) && bodies.ContainsKey(ids[name]) && SimulateBlock(ids[name],frame) ||
                     heldPoints.ContainsKey(ids[name]) && !wasDriven[ids[name]];
                 V Contact(string name,V point,V push)
                 {
@@ -498,6 +529,7 @@ internal sealed class Simulation
                 obstacles.Resolve(Display,lastPose,Mobile,OtherPose,rotation:OtherRotation ?? Rotation,contact:Contact);
                 foreach (var (id,block) in bodies)
                 {
+                    if (!SimulateBlock(id,frame)) continue;
                     V corrected = Display[nodes[id].Name];
                     block.Correct(corrected,corrected-position[id]);
                     // Another body can push a resting primitive below the plane
@@ -514,9 +546,9 @@ internal sealed class Simulation
                 for (int i = 0; i < nodes.Length; i++)
                     if (mobile[i] && contacts.Contains(nodes[i].Name)) Floor.Contact(ref position[i],ref previous[i]);
         }
-        if (ragdoll && pivot >= 0)
+        if (anyRagdoll && pivot >= 0)
             foreach (int i in helpers)
-                if (!heldPoints.ContainsKey(i) && nodes[i].F("Fixed") == 0)
+                if (layers[nodes[i].Name].Ragdoll.Contains(frame) && !heldPoints.ContainsKey(i) && nodes[i].F("Fixed") == 0)
                 {
                     position[i] = position[pivot] + new V(-1,1,0);
                     previous[i] = previous[pivot] + new V(-1,1,0);
@@ -582,7 +614,7 @@ internal sealed class Simulation
             sim = new Simulation(model,false,bakeBlocks:true);
             var names = sim.nodes.Where(n => (n.Type == "Node" || n.Type == "CenterOfMass" &&
                 n.Name == "COM" && sim.pivot >= 0) && n.F("Fixed") == 0 &&
-                (solid || sim.ragdollFrames.Count > 0 || n.F("Cloth") != 0)).Select(n => n.Name).ToArray();
+                (solid || sim.layers[n.Name].Ragdoll.Count > 0 || n.F("Cloth") != 0)).Select(n => n.Name).ToArray();
             cache = new Cache(names,solid || names.Length > 0 ? new V[scene.End+1][] : [Array.Empty<V>()]);
             foreach (int id in sim.bodies.Keys)
                 cache.Blocks.Add(sim.nodes[id].Name,new BlockTransform[scene.End+1]);
@@ -598,7 +630,7 @@ internal sealed class Simulation
                 string name = sim.nodes[id].Name;
                 // Apply previously baked keys after the final substep without
                 // losing the momentum needed for the next unbaked frame.
-                if (sim.blockLayers.TryGetValue(sim.nodes[id],out var layer) &&
+                if (sim.blockLayers.TryGetValue(sim.nodes[id],out var layer) && !layer.Ragdoll.Contains(f) &&
                     layer.Stored(f) is { Rotation: { } rotation } key && key.Points.TryGetValue(name,out var point))
                 {
                     if (sim.Display[name] != point || body.Rotation != rotation) body.Align(point,rotation);

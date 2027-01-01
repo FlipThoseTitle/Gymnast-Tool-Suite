@@ -70,7 +70,7 @@
                     prefix.Substring(0, prefix.Length - "MacOS/".Length) + "Info.plist");
             foreach (var name in new[] { Executable, "Assimp-LICENSE.txt" })
             {
-                var entry = zip.CreateEntryFromFile(Path.Combine(Folder, name), prefix + name, CompressionLevel.Fastest);
+                var entry = zip.CreateEntryFromFile(Path.Combine(Folder, name), prefix + name, CompressionLevel.Optimal);
                 if (name != Executable || name.EndsWith(".exe")) continue;
                 entry.GetType().GetProperty("ExternalAttributes").SetValue(entry, 0x81ED << 16);
             }

@@ -427,8 +427,11 @@ internal sealed partial class Timeline(MainView ui) : Surface
                 Add("Clear Fulcrum Point", () => ui.EditSupport(false));
                 Add("Reset to Automatic", () => ui.EditSupport(null));
             }
-            Add("Set Ragdoll Interval", () => ui.SetRagdoll(true));
-            Add("Clear Ragdoll Interval", () => ui.SetRagdoll(false));
+            if (ui.CanSetRagdoll)
+            {
+                Add("Set Ragdoll Interval", () => ui.SetRagdoll(true));
+                Add("Clear Ragdoll Interval", () => ui.SetRagdoll(false));
+            }
             var bake = new MenuItem
             {
                 Header = MainView.BakeRagdollCommand,
