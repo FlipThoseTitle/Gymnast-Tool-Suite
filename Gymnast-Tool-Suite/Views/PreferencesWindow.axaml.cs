@@ -13,15 +13,15 @@ public partial class PreferencesWindow : Window
     public PreferencesWindow()
     {
         InitializeComponent();
-        Hints.Set(Speed,"Scene frame rate","Enter 1 to 240 frames per second. Higher values play the same frames faster.");
-        Hints.Set(ModePicker,"Choose how to import motion",
+        Hints.Set(Speed,"Scene Frame Rate","Enter 1 to 240 frames per second. Higher values play the same frames faster.");
+        Hints.Set(ModePicker,"Choose How to Import Motion",
             "Original adds a key on every frame.\nUnbake keeps individually edited frames and adds keyframes where needed to match the motion.\nFull Unbake rebuilds all motion with editable Bézier curves.");
-        Hints.Set(AccuracyPicker,"Import accuracy","Use a smaller distance to follow the original motion more closely. This may add more keyframes. Original mode keeps every frame.");
+        Hints.Set(AccuracyPicker,"Import Accuracy","Use a smaller distance to follow the original motion more closely. This may add more keyframes. Original mode keeps every frame.");
         ToolTip.SetShowOnDisabled(AccuracyPicker,true);
-        Hints.Set(Sphere,"Aim the light","Drag the dot to move the light. This is a view from above. Right is +X and up is +Z.");
-        Hints.Set(Shadow,"Light tilt","Enter 0 for overhead light. Increase the tilt up to 80 degrees for longer shadows.");
-        Hints.Set(Heading,"Light direction","Turn the light around the scene. Use 0° for right (+X) or 90° for up (+Z) in the diagram.");
-        Hints.Set(ResetLight,"Reset the light","Move the light directly overhead.");
+        Hints.Set(Sphere,"Aim the Light","Drag the dot to move the light. This is a view from above. Right is +X and up is +Z.");
+        Hints.Set(Shadow,"Light Tilt","Enter 0 for overhead light. Increase the tilt up to 80 degrees for longer shadows.");
+        Hints.Set(Heading,"Light Direction","Turn the light around the scene. Use 0° for right (+X) or 90° for up (+Z) in the diagram.");
+        Hints.Set(ResetLight,"Reset the Light","Move the light directly overhead.");
         ModePicker.SelectionChanged += (_,_) => AccuracyPicker.IsEnabled = ModePicker.SelectedIndex != 0;
     }
 

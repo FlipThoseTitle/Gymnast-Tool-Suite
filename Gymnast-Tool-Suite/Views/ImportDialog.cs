@@ -12,19 +12,19 @@ public partial class MainView
 
         Window window = new()
         {
-            Title = "Name conflict", Width = 460, SizeToContent = SizeToContent.Height,
+            Title = "Name Conflict", Width = 460, SizeToContent = SizeToContent.Height,
             CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         TextBlock message = new() { TextWrapping = TextWrapping.Wrap };
         TextBox input = new() { MinHeight = 30, FontSize = 14 };
         TextBlock error = new() { Foreground = Brushes.Firebrick, TextWrapping = TextWrapping.Wrap };
-        var auto = Btn("Auto-rename", () =>
+        var auto = Btn("Auto-Rename", () =>
         {
             input.Text = names.Suggest();
             input.Focus();
             input.SelectAll();
         });
-        var remaining = Btn("Auto-rename remaining", () =>
+        var remaining = Btn("Auto-Rename Remaining", () =>
         {
             while (names.Index < count)
                 if (names.Choose(names.Suggest()) is string problem) { error.Text = problem; return; }
@@ -48,10 +48,10 @@ public partial class MainView
 
         void ShowConflict()
         {
-            window.Title = count == 1 ? "Name conflict" : $"Name conflict {names.Index + 1} of {count}";
+            window.Title = count == 1 ? "Name Conflict" : $"Name Conflict {names.Index + 1} of {count}";
             message.Text = $"“{names.Current.Name}” is already in use. Rename the incoming element from {source.Name} before adding it to {destination.Name}.";
             remaining.IsVisible = names.Index + 1 < count;
-            confirm.Content = remaining.IsVisible ? "Rename and next" : "Rename and import";
+            confirm.Content = remaining.IsVisible ? "Rename and Next" : "Rename and Import";
             error.Text = "";
             input.Text = names.Current.Name;
             input.Focus();
@@ -67,7 +67,7 @@ public partial class MainView
             Margin = new(20), Spacing = 10,
             Children =
             {
-                message, new TextBlock { Text = "New name" }, field, error,
+                message, new TextBlock { Text = "New Name" }, field, error,
                 new StackPanel
                 {
                     Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,

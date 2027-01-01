@@ -91,21 +91,23 @@ public class Element
         SetChildren(children ?? []);
     }
 
+    internal bool AcceptsChild(Element n) => n.Type == "Node" || Type == "CenterOfMass" && n.Type == "MacroNode";
+
     public void SetChildren(Element[] children)
     {
         if (children.Distinct().Count() != children.Length ||
-            children.Any(n => n == this || n.Type != "Node")) throw new InvalidDataException("Choose distinct regular nodes.");
+            children.Any(n => n == this || !AcceptsChild(n))) throw new InvalidDataException("Choose distinct eligible nodes.");
         foreach (var key in A.Keys.Where(k => k == "NodesCount" || k.StartsWith("ChildNode") || k.StartsWith("LCC")).ToArray())
             A.Remove(key);
         MacroOffset = default;
-        if (Type != "MacroNode") return;
+        if (Type is not ("MacroNode" or "CenterOfMass")) return;
         Set("NodesCount", children.Length);
         for (int i = 0; i < children.Length; i++)
         {
             this["ChildNode" + (i + 1)] = children[i].Name;
-            Set("LCC" + (i + 1), 1f / children.Length);
+            if (Type == "MacroNode") Set("LCC" + (i + 1), 1f / children.Length);
         }
-        if (children.Length > 0) PlaceMacro(Position, children.Select(n => n.Position).ToArray());
+        if (Type == "MacroNode" && children.Length > 0) PlaceMacro(Position, children.Select(n => n.Position).ToArray());
     }
 
     public void Remap(Dictionary<string, string> map)
@@ -199,6 +201,13 @@ public partial class Part
         int i = LeftIndex(frame);
         return i >= 0 && i + 1 < Keys.Count && Keys.Values[i].Curve != Interpolation.Step &&
             Keys.Values[i].Points.ContainsKey(name) && Keys.Values[i + 1].Points.ContainsKey(name);
+    }
+
+    internal bool Interpolating(int frame)
+    {
+        if (Stored(frame) != null) return false;
+        int i = LeftIndex(frame);
+        return i >= 0 && i+1 < Keys.Count && Keys.Values[i].Curve is Interpolation.Linear or Interpolation.Bezier;
     }
 
     public bool HoldPreview(int frame)
@@ -433,15 +442,47 @@ public class Model
         var idx = Index();
         var edges = Items.Where(e => e.Type == "Edge" && idx.ContainsKey(e["End1"]) && idx.ContainsKey(e["End2"]))
             .Select(e => (a: idx[e["End1"]], b: idx[e["End2"]], length: e.F("Length"), locked: e.F("Fixed") != 0)).ToList();
-        var locked = Items.Where(e => !e.IsBlock && e.F("Fixed") != 0).ToHashSet();
+        // Fixed pins resist propagation. A directly selected node can be repositioned
+        // without toggling the XML flag or unlocking it for the next edit.
+        var locked = Items.Where(e => !e.IsBlock && e.F("Fixed") != 0 && !chosen.Contains(e)).ToHashSet();
         foreach (var e in edges.Where(e => e.locked)) { locked.Add(e.a); locked.Add(e.b); }
         foreach (var part in Parts.Where(p => p.Anchor != null)) locked.UnionWith(part.Nodes);
         if (pivot != null && chosen.Contains(pivot)) locked.Add(pivot);
         var moving = chosen.Except(locked).ToHashSet();
         if (moving.Count == 0) return;
+        var centers = moving.Where(n => n.Type == "CenterOfMass").ToArray();
+        var drivers = new Queue<Element>(centers);
+        HashSet<Element> visited = [];
+        while (drivers.TryDequeue(out var parent))
+        {
+            if (!visited.Add(parent)) continue;
+            foreach (var (key,name) in parent.A)
+            {
+                if (!key.StartsWith("ChildNode",StringComparison.Ordinal) || !idx.TryGetValue(name,out var child) ||
+                    !child.Point || locked.Contains(child)) continue;
+                moving.Add(child);
+                if (child.Type == "MacroNode") drivers.Enqueue(child);
+            }
+        }
         var pos = idx.Values.Where(e => e.Point).ToDictionary(e => e, e => e.Position);
+        // Carry attached detail (fingers, weapons) with a whole-body transform.
+        // A center's child list may only contain the main skeletal nodes.
+        bool wholeBody = !free && moving.Count > 1 && centers.Length > 0;
+        if (wholeBody)
+        {
+            bool added;
+            do
+            {
+                added = false;
+                foreach (var (a,b,_,_) in edges)
+                {
+                    if (moving.Contains(a) && !locked.Contains(b) && pos.ContainsKey(b)) added |= moving.Add(b);
+                    if (moving.Contains(b) && !locked.Contains(a) && pos.ContainsKey(a)) added |= moving.Add(a);
+                }
+            } while (added);
+        }
         foreach (var p in moving) pos[p] = transform(pos[p]);
-        if (!free)
+        if (!free && (!wholeBody || locked.Count != 0))
         {
             var links = edges.Where(e => pos.ContainsKey(e.a) && pos.ContainsKey(e.b) && e.a != e.b && e.length > 0)
                 .Select(e => new Constraints.Link(e.a, e.b, e.length)).ToArray();
@@ -450,7 +491,7 @@ public class Model
         if (pos.Keys.Any(n => n.Type == "MacroNode"))
         {
             var points = pos.ToDictionary(pair => pair.Key.Name, pair => pair.Value);
-            FollowChildren(points, moving);
+            FollowChildren(points, wholeBody ? null : moving);
             foreach (var node in pos.Keys.Where(n => n.Type == "MacroNode")) pos[node] = points[node.Name];
         }
         foreach (var (e, p) in pos) if (e.Position != p) e.Position = p;

@@ -8,18 +8,18 @@ internal partial class MuscleWindow : Window
     public MuscleWindow()
     {
         InitializeComponent();
-        Hints.Set(FitRig,"Fit the preview","Zoom to show all the nodes you chose.");
-        Hints.Set(Scope,"Choose where to add muscles","Use the selected nodes or all nodes in the active XML file.");
-        Hints.Set(Rigidity,"Joint stiffness","Move left for more freedom to bend. Move right to allow more muscles.");
-        Hints.Set(Preserve,"Keep existing muscles","Leave this on to keep your work. Turning it off allows existing muscles to be replaced or removed.");
-        Hints.Set(Mobility,"Keep joints flexible","Limit new connections that could stop a joint from bending.");
-        Hints.Set(Structure,"Choose a structure","Start with Automatic. Try Flexible chain for limbs or Firm frame for a shape that should stay rigid.");
-        Hints.Set(Stability,"Resist stretching","Increase this if the shape stretches or folds too easily.");
-        Hints.Set(Symmetry,"Match both sides","Try to add matching muscles on the left and right.");
-        Hints.Set(Physics,"Test a fall","Check how the selected area falls from three angles before you apply the changes.");
-        Hints.Set(ConfirmRemoval,"Confirm replacement","Check the preview first. Generating will replace or remove the muscles marked for change.");
-        Hints.Set(Preview,"Preview links","Show or hide the proposed changes without editing your model.");
-        Hints.Set(Generate,"Apply muscle changes","Review the preview and counts first. Click to apply the changes to your model.");
+        Hints.Set(FitRig,"Fit the Preview","Zoom to show all the nodes you chose.");
+        Hints.Set(Scope,"Choose Where to Add Muscles","Use the selected nodes or all nodes in the active XML file.");
+        Hints.Set(Rigidity,"Joint Stiffness","Move left for more freedom to bend. Move right to allow more muscles.");
+        Hints.Set(Preserve,"Keep Existing Muscles","Leave this on to keep your work. Turning it off allows existing muscles to be replaced or removed.");
+        Hints.Set(Mobility,"Keep Joints Flexible","Limit new connections that could stop a joint from bending.");
+        Hints.Set(Structure,"Choose a Structure","Start with Automatic. Try Flexible chain for limbs or Firm frame for a shape that should stay rigid.");
+        Hints.Set(Stability,"Resist Stretching","Increase this if the shape stretches or folds too easily.");
+        Hints.Set(Symmetry,"Match Both Sides","Try to add matching muscles on the left and right.");
+        Hints.Set(Physics,"Test a Fall","Check how the selected area falls from three angles before you apply the changes.");
+        Hints.Set(ConfirmRemoval,"Confirm Replacement","Check the preview first. Generating will replace or remove the muscles marked for change.");
+        Hints.Set(Preview,"Preview Links","Show or hide the proposed changes without editing your model.");
+        Hints.Set(Generate,"Apply Muscle Changes","Review the preview and counts first. Click to apply the changes to your model.");
     }
 }
 
@@ -41,10 +41,10 @@ public partial class MainView
         panel.Navigation.Child = camera;
         int modelIndex = scene.Models.IndexOf(model), sourceIndex = model.Parts.IndexOf(part);
         string snapshot = scene.Save();
-        panel.Scope.ItemsSource = new[] { $"Selected nodes ({chosen.Count})", $"Active XML ({count} nodes)" };
+        panel.Scope.ItemsSource = new[] { $"Selected Nodes ({chosen.Count})", $"Active XML ({count} nodes)" };
         panel.Scope.SelectedIndex = chosen.Count >= 3 ? 0 : 1;
 
-        panel.Structure.ItemsSource = new[] { "Automatic", "Flexible chain", "Firm frame" };
+        panel.Structure.ItemsSource = new[] { "Automatic", "Flexible Chain", "Firm Frame" };
         panel.Structure.SelectedIndex = 0;
         muscleWindow = panel;
         void FitPreview()
@@ -72,7 +72,7 @@ public partial class MainView
         void Preview(bool visible)
         {
             MusclePreview = visible ? result : null;
-            panel.Preview.Content = visible ? "Hide links" : "Show links";
+            panel.Preview.Content = visible ? "Hide Links" : "Show Links";
             panel.Legend.IsVisible = visible || panel.ExistingKey.IsVisible;
             panel.AddKey.IsVisible = visible && result!.Add.Length > result.Replacements.Count;
             panel.RemoveKey.IsVisible = visible && result!.Remove.Length > result.Replacements.Count;
@@ -129,11 +129,11 @@ public partial class MainView
                 int replacements = plan.Replacements.Count;
                 int add = plan.Add.Length - replacements, remove = plan.Remove.Length - replacements;
                 panel.Generate.Content = plan.Add.Length == 0 && changes ? "Remove" : "Generate";
-                panel.ConfirmRemoval.Content = plan.Add.Length == 0 ? "Remove these muscles" : "Replace existing muscles";
+                panel.ConfirmRemoval.Content = plan.Add.Length == 0 ? "Remove These Muscles" : "Replace Existing Muscles";
                 panel.ExistingKey.IsVisible = plan.Kept > 0 || plan.Remove.Length > 0;
                 panel.Summary.Text = changes ? $"Add {add} · Replace {replacements} · Remove {remove}" +
                     (plan.Kept > 0 ? $" · Keep {plan.Kept}" : "") :
-                    options.Preserve && plan.Kept > 0 ? $"Keeping {plan.Kept} existing muscles. Clear “Keep existing muscles” to preview a new layout." :
+                    options.Preserve && plan.Kept > 0 ? $"Keeping {plan.Kept} existing muscles. Clear “Keep Existing Muscles” to preview a new layout." :
                     options.Rigidity == 0 ? "Increase rigidity to suggest muscles." :
                     plan.Trials > 0 ? "Extra muscles didn’t improve the test falls. Try increasing stability." :
                     plan.Candidates > 0 ? "No room for extra links without restricting movement. Try a different chain." :

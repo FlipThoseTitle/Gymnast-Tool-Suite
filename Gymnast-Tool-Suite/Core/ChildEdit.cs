@@ -6,6 +6,7 @@ internal sealed class ChildEdit
     readonly Dictionary<Element, List<Element>> groups = [];
     readonly Dictionary<Element, int> counts = [];
     internal int Count => groups.Count;
+    internal bool Centers => groups.Keys.First().Type == "CenterOfMass";
     internal string Label => groups.Keys.First().Name;
     internal int Selected => counts.Count;
     internal int Uses(Element node) => counts.GetValueOrDefault(node);
@@ -19,8 +20,8 @@ internal sealed class ChildEdit
             for (int i = 1; i <= macro.F("NodesCount"); i++)
             {
                 string name = macro["ChildNode" + i];
-                if (!index.TryGetValue(name, out var child) || child.Type != "Node" || children.Contains(child))
-                    throw new InvalidDataException($"Cannot edit {macro.Name} because {name} is missing, repeated or not a regular node.");
+                if (!index.TryGetValue(name, out var child) || !macro.AcceptsChild(child) || children.Contains(child))
+                    throw new InvalidDataException($"Cannot edit {macro.Name} because {name} is missing, repeated or invalid.");
                 children.Add(child);
                 counts[child] = Uses(child) + 1;
             }

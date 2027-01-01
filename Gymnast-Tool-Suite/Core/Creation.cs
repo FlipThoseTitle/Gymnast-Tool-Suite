@@ -74,6 +74,16 @@ internal static class Creation
         return [origin + size.Y * V.UnitY, origin, origin + size.Z * V.UnitZ, origin + size.X * V.UnitX];
     }
 
+    internal static void SetCenter(Element center, Element[] children)
+    {
+        center.SetChildren(children);
+        if (children.Length == 0) return;
+        float mass = children.Sum(n => n.F("Mass",1));
+        center.Set("Mass",mass);
+        center.Position = children.Aggregate(V.Zero,(sum,n) => sum+n.Position*
+            (mass > 0 ? n.F("Mass",1)/mass : 1f/children.Length));
+    }
+
     internal static List<Element> Build(Model model, string type, Element[] nodes, Element[] links,
         V origin, V right, V up, ConnectionMode mode = ConnectionMode.Chain, bool ground = false)
     {
@@ -120,18 +130,11 @@ internal static class Creation
         }
         if (type is "Node" or "MacroNode" or "CenterOfMass")
         {
-            float mass = nodes.Sum(n => n.F("Mass", 1));
-            if (nodes.Length > 0)
-                origin = nodes.Aggregate(V.Zero, (sum, n) => sum + n.Position *
-                    (type == "CenterOfMass" && mass > 0 ? n.F("Mass", 1) / mass : 1f / nodes.Length));
+            if (type == "MacroNode" && nodes.Length > 0)
+                origin = nodes.Aggregate(V.Zero,(sum,n) => sum+n.Position/nodes.Length);
             var point = Add(type, origin);
             if (type == "MacroNode") point.SetChildren(nodes);
-            if (type == "CenterOfMass")
-            {
-                point.Set("NodesCount", nodes.Length);
-                if (nodes.Length > 0) point.Set("Mass", mass);
-                for (int i = 0; i < nodes.Length; i++) point["ChildNode" + (i+1)] = nodes[i].Name;
-            }
+            if (type == "CenterOfMass") SetCenter(point,nodes);
             return result;
         }
         if (type == "Capsule" && links.Length > 0)

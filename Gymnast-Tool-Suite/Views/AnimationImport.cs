@@ -18,7 +18,7 @@ public partial class MainView
         if (empty && interval.Count == 0) return AnimationAction.Replace;
         Window dialog = new()
         {
-            Title = "Import animation", Width = 480, SizeToContent = SizeToContent.Height,
+            Title = "Import Animation", Width = 480, SizeToContent = SizeToContent.Height,
             CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         var cancel = Btn("Cancel", () => dialog.Close(AnimationAction.Cancel));
@@ -53,7 +53,7 @@ public partial class MainView
     {
         int width = Formats.AnimationNodes(path), count = part.Nodes.Count();
         if (width < count && model.Parts.FirstOrDefault(p => p != part && p.Nodes.Count() is > 0 && p.Nodes.Count() < width) is { } smaller)
-            throw new InvalidDataException($"The animation has {width} nodes and {part.Name} needs {count}. Select {smaller.Name} first, then choose Import To Model and click {part.Name}.");
+            throw new InvalidDataException($"The animation has {width} nodes and {part.Name} needs {count}. Select {smaller.Name} first, then choose Import to Model and click {part.Name}.");
         if (count == 0 || width < count)
             throw new InvalidDataException($"The animation has {width} nodes. Select a nonempty XML with at most {width} nodes. {part.Name} has {count}.");
         Part? extra = null;
@@ -61,12 +61,12 @@ public partial class MainView
         {
             Window dialog = new()
             {
-                Title = "Node count mismatch", Width = 490, SizeToContent = SizeToContent.Height,
+                Title = "Node Count Mismatch", Width = 490, SizeToContent = SizeToContent.Height,
                 CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
             var cancel = Btn("Cancel", () => dialog.Close(0));
             cancel.IsCancel = true;
-            var choose = Btn("Import To Model", () => dialog.Close(2));
+            var choose = Btn("Import to Model", () => dialog.Close(2));
             choose.IsEnabled = Targets().Any();
             dialog.Content = new StackPanel
             {
@@ -77,7 +77,7 @@ public partial class MainView
                     {
                         TextWrapping = TextWrapping.Wrap,
                         Text = $"The animation has {width} nodes. Import uses the first {count} for {part.Name} and skips {width-count}. " +
-                            (choose.IsEnabled ? "Import To Model fills another XML in order and skips any surplus automatically."
+                            (choose.IsEnabled ? "Import to Model fills another XML in order and skips any surplus automatically."
                                               : "Load another XML into the scene to assign the remaining nodes.")
                     },
                     new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right,
@@ -137,8 +137,8 @@ public partial class MainView
             }
         }
         var attached = layers.Where(l => l.Target.Anchor != null).Select(l => l.Target.Name).ToArray();
-        if (attached.Length > 0 && !await Dialog("Detach anchored XML",
-            $"Detach {string.Join(", ", attached)} so animation keys can control its nodes?", "Detach and import")) return;
+        if (attached.Length > 0 && !await Dialog("Detach Anchored XML",
+            $"Detach {string.Join(", ", attached)} so animation keys can control its nodes?", "Detach and Import")) return;
         Record();
         foreach (var (target, source) in layers)
         {
@@ -172,7 +172,7 @@ public partial class MainView
             Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap
         };
         string ChildrenHint() => (edit!.Count == 1 ? $"Choose child nodes for {edit.Label}" :
-            $"{edit.Count} MacroNodes · Gold = all, orange = some · Click orange to add to all") +
+            $"{edit.Count} {(edit.Centers ? "Centers of Mass" : "MacroNodes")} · Gold = all, orange = some · Click orange to add to all") +
             $"  ·  {edit.Selected} selected  ·  Enter or empty space to finish  ·  Esc to cancel";
         if (edit != null) hint.Text = ChildrenHint();
         const string sourceHint = "Select another XML for the remaining nodes  ·  Esc to cancel";
@@ -268,7 +268,7 @@ public partial class MainView
         var positions = Positions(model);
         ChildSelection = edit;
         PickingSource = pickSource;
-        var candidates = edit == null ? part.Nodes : model.Items.Where(n => n.Type == "Node");
+        var candidates = edit == null ? part.Nodes : model.Items.Where(n => n.Type == "Node" || edit.Centers && n.Type == "MacroNode");
         PivotNodes = pickSource ? [] : candidates.Select(node => (node, positions[node.Name])).ToArray();
         pivotChoice = choice;
         try

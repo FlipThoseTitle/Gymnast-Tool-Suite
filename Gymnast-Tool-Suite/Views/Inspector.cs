@@ -38,7 +38,7 @@ public partial class MainView
         "SizeZ" => "Depth in centimeters. Enter a number greater than zero.",
         "Mass" => "Set the mass of each node in kilograms. Use zero or a positive number.",
         "Rank" => "Double-click a node to select its branch. The selection follows connections from lower to higher ranks.",
-        "Fixed" => "Lock a node or both ends of an edge in place. Press F to switch this on or off.",
+        "Fixed" => "Pin a node during physics and indirect edits. Select it directly to reposition it. Fixed edges lock both endpoints. Press F to toggle.",
         "Visible" => "Show or hide this object in the scene. Press H to switch visibility.",
         "Collisible" => "Let this object collide with other objects. Press C to switch collisions on or off.",
         "Cloth" => "Let physics move this node when animation does not control it. Cloth nodes appear red. Turning Cloth off removes Attenuation.",
@@ -153,7 +153,7 @@ public partial class MainView
         var source = part;
         var owner = model;
         if (modelSelected) Fields.Children.Add(Caption(owner.Name + "   ·   Model", true));
-        else if (batch) Fields.Children.Add(Caption($"{targets.Count} selected   ·   Shared properties", true));
+        else if (batch) Fields.Children.Add(Caption($"{targets.Count} selected   ·   Shared Properties", true));
         else if (current != null) Fields.Children.Add(Caption(current.Name + "   ·   " + current.Type, true));
 
         void Field(string key, string text, Action<string>? set, string? title = null, bool mixed = false, bool total = false)
@@ -185,8 +185,8 @@ public partial class MainView
             if (modelSelected && key == "Nodes") help = "Counts all points in this model, including points that follow other nodes.";
             string heading = title ?? key;
             if (key is "SizeX" or "SizeY" or "SizeZ") heading = $"Size along {title}";
-            if (key.StartsWith("LCC")) heading = $"Child weight ({key})";
-            if (set == null) heading += " (read only)";
+            if (key.StartsWith("LCC")) heading = $"Child Weight ({key})";
+            if (set == null) heading += " (Read Only)";
             string hint = translate ? "Drag the label to move the group together. Enter a value to line up all selected points."
                 : "Drag the label left or right. Hold Shift for smaller changes.";
             Hints.Set(label,heading,numeric ? help + "\n" + hint : help);
@@ -211,7 +211,7 @@ public partial class MainView
             {
                 editor.Text = text;
                 if (scene.Save() != before) Restore(SceneData.Read(before));
-                Dispatcher.UIThread.Post(async () => await Dialog("Invalid attribute", error.Message));
+                Dispatcher.UIThread.Post(async () => await Dialog("Invalid Attribute", error.Message));
             }
 
             bool confirmTotal = false;
@@ -238,10 +238,10 @@ public partial class MainView
                             throw new InvalidDataException("Enter a valid number or arithmetic expression.");
                         editor.Text = input = result.ToString("R", CultureInfo.InvariantCulture);
                     }
-                    var start = axis && barriers.ContainsKey(owner) ? owner.Items.Where(n => n.Point).ToDictionary(n => n,n => n.Position) : null;
+                    var start = axis ? owner.Items.Where(n => n.Point).ToDictionary(n => n,n => n.Position) : null;
                     set(input);
                     owner.Apply();
-                    if (axis) ClampEdit(owner,start,batch ? null : current);
+                    if (axis) ConstrainEdit(owner,start!);
                     text = editor.Text ?? "";
                     Commit(old);
                 }
@@ -270,7 +270,7 @@ public partial class MainView
                         {
                             set(value.ToString("G10", CultureInfo.InvariantCulture));
                             owner.Apply();
-                            if (axis) ClampEdit(owner,initial,current);
+                            if (axis) ConstrainEdit(owner,initial!);
                         }
                         if (axis)
                             foreach (var (name, field) in coordinates) field.Text = CommonValue(targets,name) ?? "";
@@ -319,10 +319,10 @@ public partial class MainView
             delete.Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal, Spacing = 8,
-                Children = { MenuIcon("Delete")!, new TextBlock { Text = "Delete model", VerticalAlignment = VerticalAlignment.Center } }
+                Children = { MenuIcon("Delete")!, new TextBlock { Text = "Delete Model", VerticalAlignment = VerticalAlignment.Center } }
             };
             delete.Foreground = Brush.Parse("#8B1818");
-            Hints.Set(delete,"Delete model","Remove this model and everything inside it from the scene.");
+            Hints.Set(delete,"Delete Model","Remove this model and everything inside it from the scene.");
             Fields.Children.Add(delete);
             return;
         }
@@ -345,9 +345,9 @@ public partial class MainView
                 Hints.Set(button,title.TrimEnd('…'),hint);
                 actions.Children.Add(button);
             }
-            ImportButton("Import model…", "Model…", "Open an XML, OBJ or FBX file as a model.");
-            ImportButton("Add Into Model…", "Add Into Model…", $"Add a file to {owner.Name} without creating another model.");
-            if (!source.IsPlaceholder) ImportButton("Import animation…", "Animation…", $"Load motion from a Bin or Bytes file for {source.Name} in {owner.Name}.");
+            ImportButton("Import Model…", "Model…", "Open an XML, OBJ or FBX file as a model.");
+            ImportButton("Add into Model…", "Add into Model…", $"Add a file to {owner.Name} without creating another model.");
+            if (!source.IsPlaceholder) ImportButton("Import Animation…", "Animation…", $"Load motion from a Bin or Bytes file for {source.Name} in {owner.Name}.");
             Fields.Children.Add(actions);
             return;
         }
@@ -387,13 +387,13 @@ public partial class MainView
             Fields.Children.Add(Caption("Physics"));
             Options(["Fixed","Collisible"]);
             if (batch) return;
-            var convert = Btn("Convert to XML mesh", () =>
+            var convert = Btn("Convert to XML Mesh", () =>
             {
                 Record();
                 selected = [.. Blocks.Convert(owner,source,x)];
                 show.Add("Triangle"); Refresh();
             });
-            Hints.Set(convert,"Convert to XML mesh","Replace this solid shape with editable nodes, edges and triangles. It will stop behaving as a single block.");
+            Hints.Set(convert,"Convert to XML Mesh","Replace this solid shape with editable nodes, edges and triangles. It will stop behaving as a single block.");
             convert.Classes.Add("importAction");
             convert.Margin = new(6);
             Fields.Children.Add(convert);
@@ -416,41 +416,41 @@ public partial class MainView
                 foreach (var target in targets) target.ChangeNodeType(type);
                 Refresh();
             };
-            if (targets.All(t => t.Type == "MacroNode"))
+        }
+        if (targets.All(t => t.Type == "MacroNode") || targets.All(t => t.Type == "CenterOfMass"))
+        {
+            var setup = Btn("Set Up Child Nodes…", async () =>
             {
-                var setup = Btn("Set up child nodes…", async () =>
-                {
-                    Stop();
-                    ChildEdit edit;
-                    try { edit = new ChildEdit(owner, targets); }
-                    catch (InvalidDataException error) { await Dialog("Child nodes", error.Message); return; }
-                    var (accepted, _) = await PickPivot(0, edit);
-                    if (!accepted) return;
-                    edit.Apply(Record);
-                    Refresh();
-                });
-                setup.Classes.Add("importAction");
-                setup.HorizontalContentAlignment = HorizontalAlignment.Center;
-                var clear = Btn("Clear children", () =>
-                {
-                    Record();
-                    foreach (var target in targets) target.SetChildren([]);
-                    Refresh();
-                });
-                clear.IsEnabled = targets.Any(t => t.F("NodesCount") > 0);
-                clear.Classes.Add("importAction");
-                clear.HorizontalContentAlignment = HorizontalAlignment.Center;
-                var actions = new Grid { ColumnDefinitions = new("3*,2*"), ColumnSpacing = 5, Margin = new(5) };
-                Grid.SetColumn(clear, 1);
-                actions.Children.Add(setup);
-                actions.Children.Add(clear);
-                Fields.Children.Add(actions);
-            }
+                Stop();
+                ChildEdit edit;
+                try { edit = new ChildEdit(owner, targets); }
+                catch (InvalidDataException error) { await Dialog("Child Nodes", error.Message); return; }
+                var (accepted, _) = await PickPivot(0, edit);
+                if (!accepted) return;
+                edit.Apply(Record);
+                Refresh();
+            });
+            setup.Classes.Add("importAction");
+            setup.HorizontalContentAlignment = HorizontalAlignment.Center;
+            var clear = Btn("Clear Children", () =>
+            {
+                Record();
+                foreach (var target in targets) target.SetChildren([]);
+                Refresh();
+            });
+            clear.IsEnabled = targets.Any(t => t.F("NodesCount") > 0);
+            clear.Classes.Add("importAction");
+            clear.HorizontalContentAlignment = HorizontalAlignment.Center;
+            var actions = new Grid { ColumnDefinitions = new("3*,2*"), ColumnSpacing = 5, Margin = new(5) };
+            Grid.SetColumn(clear, 1);
+            actions.Children.Add(setup);
+            actions.Children.Add(clear);
+            Fields.Children.Add(actions);
         }
         string[] flags = ["Fixed", "Visible", "Collisible", "Cloth"];
         bool derived = owner.Parts.Any(p => p.Anchor != null && p.Nodes.Any(targets.Contains));
         var names = targets.Select(t => t.Name).ToHashSet();
-        bool locked = derived || targets.Any(t => t.F("Fixed") != 0) || owner.Items.Any(edge =>
+        bool locked = derived || owner.Items.Any(edge =>
             edge.Type == "Edge" && edge.F("Fixed") != 0 && (names.Contains(edge["End1"]) || names.Contains(edge["End2"])));
         string Group(string k) => k switch
         {
@@ -485,8 +485,8 @@ public partial class MainView
                             if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var f) ||
                                 !float.IsFinite(f) || f < 0) throw new InvalidDataException("Enter a non-negative mass.");
                             foreach (var item in targets) item.Set("Mass",f);
-                        }, "Mass each (kg)", CommonValue(targets,"Mass") == null);
-                    Field("Mass", masses.Display, masses.Distribute, shared ? "Total mass (kg)" : "Mass (kg)", total: shared);
+                        }, "Mass Each (kg)", CommonValue(targets,"Mass") == null);
+                    Field("Mass", masses.Display, masses.Distribute, shared ? "Total Mass (kg)" : "Mass (kg)", total: shared);
                     if (shared) Fields.Children.Add(new TextBlock
                     {
                         Text = $"Total mass is divided equally among {masses.Count} nodes when edited.",
@@ -498,7 +498,7 @@ public partial class MainView
                 var value = x[k];
                 bool axis = k is "X" or "Y" or "Z";
                 string title = k is "Length" or "Radius1" or "Radius2" ? k + " (cm)" : k;
-                Field(k, value, axis && locked || x.Type == "MacroNode" && (k == "NodesCount" || k.StartsWith("ChildNode")) ? null : s =>
+                Field(k, value, axis && locked || x.Type is ("MacroNode" or "CenterOfMass") && (k == "NodesCount" || k.StartsWith("ChildNode")) ? null : s =>
                 {
                     if (Element.Reference(k))
                     {
@@ -510,7 +510,14 @@ public partial class MainView
                             f < 0 && k is "Length" or "Radius1" or "Radius2" or "NodesCount") throw new InvalidDataException("Invalid " + k);
                         if (axis)
                         {
-                            owner.Transform(targets, p => { p["XYZ".IndexOf(k)] = f; return p; }, true);
+                            int coordinate = "XYZ".IndexOf(k);
+                            if (targets.Any(n => n.Type == "CenterOfMass"))
+                            {
+                                V shift = default;
+                                shift[coordinate] = f - targets.First(n => n.Type == "CenterOfMass").Position[coordinate];
+                                owner.Transform(targets,p => p + shift,false);
+                            }
+                            else owner.Transform(targets, p => { p[coordinate] = f; return p; }, false);
                             return;
                         }
                     }
@@ -591,6 +598,14 @@ public partial class MainView
     }
     void TranslateBatch(Model owner, HashSet<Element> targets, Dictionary<Element,V> initial, int axis, float delta)
     {
+        if (targets.All(t => !t.IsBlock))
+        {
+            V translation = default;
+            translation[axis] = delta;
+            owner.Transform(targets,p => p + translation,false);
+            ConstrainEdit(owner,initial);
+            return;
+        }
         if (scene.Ground && axis == 1 && delta < 0)
         {
             var contacts = Contacts(owner);

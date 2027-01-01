@@ -6,7 +6,7 @@ namespace Gymnast_Tool_Suite.Views;
 public partial class MainView
 {
     const string link = "https://github.com/FlipThoseTitle/Gymnast-Tool-Suite";
-    async Task<bool> Confirm() => !Dirty() || await Dialog("Unsaved changes", "Discard changes to this scene?", "Discard");
+    async Task<bool> Confirm() => !Dirty() || await Dialog("Unsaved Changes", "Discard changes to this scene?", "Discard");
     async Task<bool> Dialog(string title, string message, string? yes = null, Control? input = null)
     {
         Window w = new() { Title = title, Width = 410, SizeToContent = SizeToContent.Height, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
@@ -63,7 +63,7 @@ public partial class MainView
                     case "Delete" when modelSelected: DeleteModel(model); break;
                     case "Quit": Owner.Close(); break;
                     case "Fit": Fit(); break;
-                    case "Toggle visibility":
+                    case "Toggle Visibility":
                         IEnumerable<Element> targets = modelSelected ? model.Items :
                             selectedSources.Count > 0 ? selectedSources.SelectMany(source => source.Items) :
                             selectedSections.Count > 0 ? selected.Union(selectedSections.SelectMany(group =>
@@ -123,16 +123,16 @@ public partial class MainView
     async Task Files(string n)
     {
         Stop(); var storage = Owner.StorageProvider;
-        bool open = n is "Open…" or "Model…" or "Add Into Model…" or "Animation…";
-        string ext = n switch { "Model…" or "Add Into Model…" => "xml;obj;fbx", "Animation…" => "bin;bytes", "New Scene" or "Save" or "Save as…" or "Open…" => "gts", "Active XML only" => "xml", _ => n.ToLowerInvariant() };
+        bool open = n is "Open…" or "Model…" or "Add into Model…" or "Animation…";
+        string ext = n switch { "Model…" or "Add into Model…" => "xml;obj;fbx", "Animation…" => "bin;bytes", "New Scene" or "Save" or "Save As…" or "Open…" => "gts", "Active XML Only" => "xml", _ => n.ToLowerInvariant() };
         static FilePickerFileType Filter(string label, params string[] extensions) =>
             new(label) { Patterns = extensions.Select(x => "*." + x).ToArray() };
         var extensions = ext.Split(';');
         var type = Filter(ext switch
         {
             "gts" => "Gymnast Tool Suite",
-            "xml;obj;fbx" => "Model files",
-            "bin;bytes" => "Animation files",
+            "xml;obj;fbx" => "Model Files",
+            "bin;bytes" => "Animation Files",
             _ => ext.ToUpperInvariant()
         }, extensions);
         List<FilePickerFileType> filters = [type];
@@ -149,7 +149,7 @@ public partial class MainView
             var data = path == null ? new SceneData() : SceneData.Read(File.ReadAllText(path));
             file = path; undo.Clear(); redo.Clear(); Restore(data); saved = scene.Save(); Fit();
         }
-        else if (n is "Model…" or "Add Into Model…")
+        else if (n is "Model…" or "Add into Model…")
         {
             var p = Formats.Load(path!); var m = model;
             bool empty = m.Parts.Count == 1 && part.IsPlaceholder;

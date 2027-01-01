@@ -96,7 +96,7 @@ public static class Formats
         part.Layer = true;
         if (extra != null) { extra.Keys = secondary; extra.Samples.Clear(); extra.Layer = true; }
     }
-    public static void Export(Model model, Part part, string path)
+    public static void Export(Model model, Part part, string path, Action<Dictionary<string,V>>? constrain = null)
     {
         Dictionary<string,V> Frame(int frame)
         {
@@ -105,6 +105,7 @@ public static class Formats
                 foreach (var node in part.Nodes)
                     if (node.Type != "MacroNode" && pose.Points.TryGetValue(node.Name, out var point))
                         positions[node.Name] = point;
+            if (part.Interpolating(frame)) constrain?.Invoke(positions);
             return positions;
         }
         WriteAnimation(part, path, part.LastFrame + 1, Frame);

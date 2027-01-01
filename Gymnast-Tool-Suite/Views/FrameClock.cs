@@ -165,8 +165,8 @@ public partial class MainView
                     current[n.Name] = V.Lerp(current[n.Name],following[n.Name],blend);
             }
             m.FollowChildren(current);
-            if (Mode == PhysicsMode.Off && barriers.ContainsKey(m))
-                BlockPose(m,current,sampled.GetValueOrDefault(m) ?? m.Positions());
+            if (Mode == PhysicsMode.Off)
+                SolvePose(m,current,sampled.GetValueOrDefault(m) ?? m.Positions());
             sampled[m] = current;
         }
         UpdateFrame();

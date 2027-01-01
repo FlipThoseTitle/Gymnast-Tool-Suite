@@ -64,15 +64,15 @@
       </Grid>
       <Border Height="1" Background="#CBD3DF" Margin="0,2"/>
       <TextBlock Text="Animation" FontWeight="SemiBold" Foreground="#254775"/>
-      <CheckBox Name="SmoothOption" Content="Smooth interpolation" MinHeight="22"/>
-      <CheckBox Name="GroundOption" Content="Ground collision" MinHeight="22"/>
+      <CheckBox Name="SmoothOption" Content="Smooth Interpolation" MinHeight="22"/>
+      <CheckBox Name="GroundOption" Content="Ground Collision" MinHeight="22"/>
      </StackPanel>
     </ScrollViewer>
     <GridSplitter Grid.Row="2" Background="#EDEDED"/>
     <DockPanel Grid.Row="3"><Border Background="White" BorderBrush="#999999" BorderThickness="1,1,1,0" Margin="1,2,0,0"><TextBlock Classes="heading" FontWeight="SemiBold" Text="Hierarchy"/></Border><Button Name="AddModel" HorizontalAlignment="Right" Content="+ Model" Margin="0,0,6,0"/></DockPanel>
     <Grid Grid.Row="4" ColumnDefinitions="*,24" Margin="1,1">
      <TextBox Name="Search" Background="White"/>
-     <TextBlock Name="SearchHint" Text="Filter by name or type" Margin="6,0,0,0" Foreground="#515151" VerticalAlignment="Center" IsHitTestVisible="False"/>
+     <TextBlock Name="SearchHint" Text="Filter by Name or Type" Margin="6,0,0,0" Foreground="#515151" VerticalAlignment="Center" IsHitTestVisible="False"/>
      <Button Grid.Column="1" Name="ClearSearch" Content="×"/>
     </Grid>
     <ScrollViewer Grid.Row="5" BorderBrush="#888888" BorderThickness="1" Name="TreeScroll" Background="White" HorizontalScrollBarVisibility="Disabled"><StackPanel Name="Tree" Margin="1"/></ScrollViewer>

@@ -68,9 +68,9 @@ public partial class MainView
         bool live = Mode == PhysicsMode.Live, baked = Mode == PhysicsMode.Precomputed;
         LiveButton.Background = live ? Brush.Parse("#D5E8FF") : Brush.Parse("#F2F3F5");
         BakeButton.Background = baked ? Brush.Parse("#D5E8FF") : Brush.Parse("#F2F3F5");
-        Hints.Set(LiveButton, live ? "Turn off real-time physics" : "Turn on real-time physics",
+        Hints.Set(LiveButton, live ? "Turn Off Real-Time Physics" : "Turn On Real-Time Physics",
             live ? "Stop the live simulation and return to your edited poses." : "See motion as you drag objects. This preview does not create keyframes.");
-        Hints.Set(BakeButton, baked ? "Turn off calculated physics" : "Turn on calculated physics",
+        Hints.Set(BakeButton, baked ? "Turn Off Calculated Physics" : "Turn on Calculated Physics",
             baked ? "Before turning this off, select the frames you want to keep. Right-click the timeline and choose Bake Ragdoll to Keyframes."
                 : "Calculate motion so you can revisit any frame. Bin and Bytes exports include calculated node motion through the last keyframe or ragdoll frame, whichever comes later.");
         PhysicsStatus.IsVisible = baked && baking != null;
@@ -127,7 +127,7 @@ public partial class MainView
         {
             if (job.IsCancellationRequested) return;
             baking = null; SetMode(PhysicsMode.Off);
-            await Dialog("Physics preview",ex.Message);
+            await Dialog("Physics Preview",ex.Message);
         }
     }
 
@@ -206,6 +206,24 @@ public partial class MainView
         ? set : contactCache[m] = Floor.Contacts(m.Items);
 
     readonly Dictionary<Model,BlockContacts> barriers = [];
+    internal void ConstrainEdit(Model m, Dictionary<Element,V> initial, Element? pivot = null)
+    {
+        if (initial.Any(pair => pair.Key.IsBlock && pair.Key.Position != pair.Value) ||
+            !initial.Any(pair => !pair.Key.IsBlock && pair.Key.Position != pair.Value))
+        {
+            ClampEdit(m,initial);
+            return;
+        }
+        var pose = m.Positions();
+        var before = initial.ToDictionary(pair => pair.Key.Name,pair => pair.Value);
+        SolvePose(m,pose,before,pivot);
+        foreach (var node in initial.Keys)
+            if (node.Position != pose[node.Name]) node.Position = pose[node.Name];
+    }
+
+    void SolvePose(Model m, Dictionary<string,V> pose, Dictionary<string,V>? before, Element? pivot = null) =>
+        PoseConstraints.Solve(m,pose,before,scene.Ground ? Contacts(m) : null,barriers.GetValueOrDefault(m),pivot);
+
     internal void ClampEdit(Model m, Dictionary<Element,V>? initial = null, Element? edited = null)
     {
         if (barriers.TryGetValue(m,out var world))
@@ -236,7 +254,7 @@ public partial class MainView
     {
         if (!barriers.TryGetValue(m,out var world)) return;
         var index = RenderIndex(m);
-        world.Resolve(pose,before,name => !index[name].IsBlock);
+        world.Resolve(pose,before,name => !index[name].IsBlock && index[name].F("Fixed") == 0);
     }
 
     internal async Task ExportAnimation(string path)
@@ -245,7 +263,7 @@ public partial class MainView
         var source = part;
         if (Mode != PhysicsMode.Precomputed)
         {
-            Formats.Atomic(path, p => Formats.Export(owner, source, p));
+            Formats.Atomic(path, p => Formats.Export(owner, source, p,pose => SolvePose(owner,pose,null)));
             return;
         }
 

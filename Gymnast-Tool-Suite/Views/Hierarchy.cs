@@ -206,7 +206,7 @@ public partial class MainView
                 var hidden = scope.Where(x => x.F("Visible", 1) == 0).ToArray();
                 if (hidden.Length > 0)
                 {
-                    var showAll = UnhideButton($"Show all hidden elements in {text} ({hidden.Length})", true, hidden);
+                    var showAll = UnhideButton($"Show All Hidden Elements in {text} ({hidden.Length})", true, hidden);
                     g.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
                     Grid.SetColumn(showAll, 2);
                     showAll.Margin = new(4, 0, 0, 0);

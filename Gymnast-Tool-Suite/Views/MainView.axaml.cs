@@ -88,11 +88,11 @@ public partial class MainView : UserControl
             HierarchyActions(menu);
             menu.Open(TreeScroll);
         };
-        Hints.Set(AddModel,"Add a model","Start a separate model in this scene.");
-        Hints.Set(ClearSearch,"Clear the filter","Show all names and types in the hierarchy again.");
-        Hints.Set(AddLayer,"Add to the timeline","Select a model file, cube or trapezoid in the hierarchy, then click here to add its timeline row.");
-        Hints.Set(SmoothOption,"Smoother playback","Preview extra poses between frames. Your keyframes stay the same.");
-        Hints.Set(GroundOption,"Ground collision","Simulated objects with Collisible on land on an infinite floor at Y = 0. Animation keys can still go below it.");
+        Hints.Set(AddModel,"Add a Model","Start a separate model in this scene.");
+        Hints.Set(ClearSearch,"Clear the Filter","Show all names and types in the hierarchy again.");
+        Hints.Set(AddLayer,"Add to the Timeline","Select a model file, cube or trapezoid in the hierarchy, then click here to add its timeline row.");
+        Hints.Set(SmoothOption,"Smoother Playback","Preview extra poses between frames. Your keyframes stay the same.");
+        Hints.Set(GroundOption,"Ground Collision","Simulated objects with Collisible on land on an infinite floor at Y = 0. Animation keys can still go below it.");
         Hints.Set(GravityField,"Gravity","Set how strongly objects fall. Use 0 for no gravity, 980 for Earth, or 1440 for Vector-Unity in cm/s².");
         InitializePhysics(); BuildMenu(); Toolbar(); LayoutViews(1);
         AddModel.Click += (_, _) => { Record(); model = new() { Name = Model.Unique(scene.Models.Select(x => x.Name).ToHashSet(), "Model ") }; scene.Models.Add(model); ResetPhysics(); SetActive(model, model.Parts[0]); };
@@ -115,7 +115,7 @@ public partial class MainView : UserControl
             Hints.Set(button,hint,actionHint);
             return button;
         }
-        Hints.Set(play,"Play or pause (Space)","Start or pause the animation at the current frame.");
+        Hints.Set(play,"Play or Pause (Space)","Start or pause the animation at the current frame.");
         play.Content = playIcon;
         var repeat = TransportIcon("M1 8V6Q1 3 4 3H11V0L16 4L11 8V5H4Q3 5 3 6V8Z M15 8V10Q15 13 12 13H5V16L0 12L5 8V11H12Q13 11 13 10V8Z");
         var loop = new Button { Content = repeat };
@@ -123,7 +123,7 @@ public partial class MainView : UserControl
         {
             loop.Background = looping ? Brush.Parse("#C5D9F5") : Brushes.Transparent;
             repeat.Fill = looping ? Brush.Parse("#145799") : Brushes.Black;
-            Hints.Set(loop,looping ? "Looping is on" : "Looping is off",
+            Hints.Set(loop,looping ? "Looping Is On" : "Looping Is Off",
                 looping ? "Click to stop playback at the last frame." : "Click to restart automatically after the last frame.");
         }
         loop.Click += (_, _) =>
@@ -137,7 +137,7 @@ public partial class MainView : UserControl
         void ShowAuto()
         {
             auto.Content = TransportIcon("M8 0L16 8L8 16L0 8Z", AutoKey ? Brushes.Crimson : Brushes.Gray);
-            Hints.Set(auto,AutoKey ? "Auto key is on" : "Auto key is off",
+            Hints.Set(auto,AutoKey ? "Auto Key Is On" : "Auto Key Is Off",
                 AutoKey ? "Editing a pose adds or updates a keyframe here. Click to turn this off."
                     : "Edits update existing keys. Press I to add a missing keyframe, or click here to add keys automatically.");
         }
@@ -150,19 +150,19 @@ public partial class MainView : UserControl
             scene.End = Math.Max(last, (int)n); end.Text = scene.End.ToString();
             timeline.Resize(); if (scene.Frame > scene.End) Seek(scene.End);
         }, () => { ResetPhysics(); timeline.Follow(); }, .2, 0, 100000, true, Record);
-        Hints.Set(endLabel,"Last frame","Drag left or right to change where playback ends.");
-        Hints.Set(end,"Last frame","Enter where playback should stop. It can’t end before the last recorded pose.");
+        Hints.Set(endLabel,"Last Frame","Drag left or right to change where playback ends.");
+        Hints.Set(end,"Last Frame","Enter where playback should stop. It can’t end before the last recorded pose.");
         InitializeIntervalControls();
         Transport.Children.AddRange([
-            Icon("M0 0H2V10H0Z M3 5L11 0V10Z", "Previous frame (Left arrow)", () => Run("Prev")),
+            Icon("M0 0H2V10H0Z M3 5L11 0V10Z", "Previous Frame (Left Arrow)", () => Run("Prev")),
             play,
-            Icon("M0 0L8 5L0 10Z M9 0H11V10H9Z", "Next frame (Right arrow)", () => Run("Next")),
+            Icon("M0 0L8 5L0 10Z M9 0H11V10H9Z", "Next Frame (Right Arrow)", () => Run("Next")),
             loop, Divider(), endLabel, end, Divider(),
             Icon("M6 6A4.5 4.5 0 1 1 9 9L7 11H5V13H3V15H0V12Z M9 5A1.5 1.5 0 1 0 12 5A1.5 1.5 0 1 0 9 5Z",
-                 "Set or remove keyframes (I)", () => Run("Key"), Brush.Parse("#007FC6"),
+                 "Set or Remove Keyframes (I)", () => Run("Key"), Brush.Parse("#007FC6"),
                  "Add missing keys on the selected frames or the current frame. If every target frame already has a key, this removes those keys."), auto,
             ragdollButton, interpolationField, Divider(),
-            Icon("M0 0H5V2H2V5H0Z M14 0H9V2H12V5H14Z M0 14H5V12H2V9H0Z M14 14H9V12H12V9H14Z", "Frame all (G)", Fit, actionHint: "Zoom to fit the whole scene in view."),
+            Icon("M0 0H5V2H2V5H0Z M14 0H9V2H12V5H14Z M0 14H5V12H2V9H0Z M14 14H9V12H12V9H14Z", "Frame All (G)", Fit, actionHint: "Zoom to fit the whole scene in view."),
             Divider(), range]);
         AttachedToVisualTree += (_, _) =>
         {
@@ -359,13 +359,15 @@ public partial class MainView : UserControl
         foreach (var m in scene.Models)
         {
             if (!sampled.TryGetValue(m, out var buffer)) sampled[m] = buffer = new();
-            bool collide = barriers.ContainsKey(m) && Mode == PhysicsMode.Off;
+            bool interpolate = Mode == PhysicsMode.Off && m.Parts.Any(p => p.Interpolating(scene.Frame));
+            bool collide = Mode == PhysicsMode.Off && (barriers.ContainsKey(m) || interpolate);
             var before = collide && sweep ? m.Positions() : null;
             m.Apply(scene.Frame, buffer);
             if (!sweep && simulations.TryGetValue(m,out var simulation)) simulation.ResetMotion(buffer);
             if (collide)
             {
-                BlockPose(m,buffer,before);
+                if (interpolate || sweep) SolvePose(m,buffer,before);
+                else BlockPose(m,buffer,before);
                 foreach (var point in m.Items.Where(e => e.Point && e.Position != buffer[e.Name])) point.Position = buffer[point.Name];
             }
         }
@@ -465,7 +467,7 @@ public partial class MainView : UserControl
         }
         string? action = e.KeyModifiers.HasFlag(KeyModifiers.Control) ? e.Key switch
         {
-            Key.S => e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? "Save as…" : "Save",
+            Key.S => e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? "Save As…" : "Save",
             Key.O => "Open…",
             Key.N => "New Scene",
             Key.Z => e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? "Redo" : "Undo",
@@ -477,7 +479,7 @@ public partial class MainView : UserControl
             Key.A => "Select All",
             _ => null
         } :
-            e.Key switch { Key.Escape or Key.Enter or Key.Q => "Select", Key.H when e.KeyModifiers == KeyModifiers.None => "Toggle visibility", Key.W => "Move", Key.E => "Rotate", Key.R => "Scale", Key.Delete => "Delete", Key.G => "Fit", Key.I => "Key", Key.Space => "Play", Key.Left => "Prev", Key.Right => "Next", _ => null };
+            e.Key switch { Key.Escape or Key.Enter or Key.Q => "Select", Key.H when e.KeyModifiers == KeyModifiers.None => "Toggle Visibility", Key.W => "Move", Key.E => "Rotate", Key.R => "Scale", Key.Delete => "Delete", Key.G => "Fit", Key.I => "Key", Key.Space => "Play", Key.Left => "Prev", Key.Right => "Next", _ => null };
         if (action == null) return;
         e.Handled = true;
         if (timeline.EditingKeys && action is "Cut" or "Copy" or "Paste" or "Duplicate" or "Delete")
@@ -491,7 +493,7 @@ public partial class MainView : UserControl
             "Undo" => undo.Count > 0,
             "Redo" => redo.Count > 0,
             "Cut" or "Copy" or "Duplicate" => selected.Count > 0,
-            "Toggle visibility" or "Delete" => modelSelected || selectedSources.Count > 0 || selected.Count > 0,
+            "Toggle Visibility" or "Delete" => modelSelected || selectedSources.Count > 0 || selected.Count > 0,
             "Paste" => clipboard.Count > 0,
             "Select All" => model.Items.Any(Allows),
             _ => true

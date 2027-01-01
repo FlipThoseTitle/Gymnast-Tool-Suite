@@ -138,6 +138,18 @@ internal static class Constraints
         return false;
     }
 
+    // Transport the bend plane instead of flipping the hinge as the limb folds.
+    internal static V Bend(V previous, V axis, V bend)
+    {
+        bend -= previous * V.Dot(previous, bend);
+        var fallback = V.Cross(previous, Abs(previous.Z) < .9f ? V.UnitZ : V.UnitY);
+        bend = Unit(bend, V.Normalize(fallback));
+        var turn = V.Cross(previous, axis);
+        float dot = V.Dot(previous, axis);
+        if (dot > -.9999f) bend += V.Cross(turn, bend) + V.Cross(turn, V.Cross(turn, bend)) / (1 + dot);
+        return Unit(bend - axis * V.Dot(bend, axis), V.Normalize(V.Cross(axis, Abs(axis.Z) < .9f ? V.UnitZ : V.UnitY)));
+    }
+
     // Forward/backward reaching for a simple chain ending at a fixed point.
     static bool TryChain(Element grab, Dictionary<Element, V> pos, Dictionary<Element, List<Link>> graph, HashSet<Element> locked)
     {
@@ -217,15 +229,7 @@ internal static class Constraints
                 var axis = Unit(target, previous);
                 float a = upper.Length, b = lower.Length;
                 float reach = Math.Clamp(target.Length(), Abs(a - b), a + b);
-                // Transport the bend plane with the cursor, including straight poses.
-                var bend = hinge.Position - origin;
-                bend -= previous * V.Dot(previous, bend);
-                var fallback = V.Cross(previous, Abs(previous.Z) < .9f ? V.UnitZ : V.UnitY);
-                bend = Unit(bend, V.Normalize(fallback));
-                var turn = V.Cross(previous, axis);
-                float dot = V.Dot(previous, axis);
-                if (dot > -.9999f) bend += V.Cross(turn, bend) + V.Cross(turn, V.Cross(turn, bend)) / (1 + dot);
-                bend = Unit(bend - axis * V.Dot(bend, axis), V.Normalize(V.Cross(axis, Abs(axis.Z) < .9f ? V.UnitZ : V.UnitY)));
+                var bend = Bend(previous,axis,hinge.Position-origin);
                 float along = reach < 1e-6f ? 0 : (a * a - b * b + reach * reach) / (2 * reach);
                 pos[hinge] = origin + axis * along + bend * Sqrt(Max(0, a * a - along * along));
                 var translation = origin + axis * reach - tip.Position;

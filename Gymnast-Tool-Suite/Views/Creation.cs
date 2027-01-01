@@ -29,7 +29,7 @@ public partial class MainView
         {
             "Create Edges" or "Connect All Edges" => "Edge",
             "Connect All Muscles" or "Generate Skeleton Muscles" => "Muscle",
-            "Create Center Of Mass" => "CenterOfMass",
+            "Create Center of Mass" => "CenterOfMass",
             _ => command[7..]
         };
         chain.Clear();
@@ -45,16 +45,24 @@ public partial class MainView
             Refresh();
             return;
         }
+        var nodes = mode == ConnectionMode.Skeleton ? part.Nodes.Where(e => e.Type == "Node").ToArray()
+            : type is "Edge" or "Muscle" ? selected.Where(e => e.Type == "Node").ToArray()
+            : model.Items.Where(e => selected.Contains(e) && (e.Type == "Node" ||
+                type == "CenterOfMass" && e.Type == "MacroNode")).ToArray();
         if (type == "CenterOfMass" && part.Items.FirstOrDefault(e => e.Type == type) is { } existing)
         {
             show.Add("Center of Mass");
             tool = "Select";
-            Activate(model, part, existing);
+            if (nodes.Length == 0) Activate(model,part,existing);
+            else
+            {
+                Record();
+                Creation.SetCenter(existing,nodes);
+                SetActive(model,part,existing);
+                Refresh();
+            }
             return;
         }
-        var nodes = mode == ConnectionMode.Skeleton ? part.Nodes.Where(e => e.Type == "Node").ToArray()
-            : type is "Edge" or "Muscle" ? selected.Where(e => e.Type == "Node").ToArray()
-            : model.Items.Where(e => e.Type == "Node" && selected.Contains(e)).ToArray();
         if (mode == ConnectionMode.All && nodes.Length < 2)
             throw new InvalidDataException("Select at least two nodes to connect all pairs.");
         var links = selected.Where(e => e.Type is "Edge" or "Muscle").ToArray();

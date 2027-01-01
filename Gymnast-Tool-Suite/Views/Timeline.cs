@@ -49,7 +49,7 @@ internal sealed class Timeline(MainView ui) : Surface
     string? hover;
     Part? selectionLayer;
     int delta;
-    bool blocked;
+    bool blocked, copying;
     double WidthInView => ui.Scroll.Viewport.Width > 0 ? ui.Scroll.Viewport.Width : ui.Scroll.Bounds.Width;
     double? zoomCell;
     double Cell => zoomCell ?? Math.Clamp((WidthInView - FrameStart - EndSpace) / (ui.scene.End + 1), MinCell, 16);
@@ -290,7 +290,7 @@ internal sealed class Timeline(MainView ui) : Surface
                     if (row >= firstRow && row <= lastRow)
                     {
                         bool Selected(int frame) => mode == ActionMode.Move ? original.Contains(frame - delta) : ui.interval.Contains(frame);
-                        var mark = mode != ActionMode.Move ? Selection : blocked ? Brushes.Red : Brushes.LimeGreen;
+                        var mark = mode != ActionMode.Move ? Selection : blocked ? Brushes.Red : copying ? Brushes.DeepSkyBlue : Brushes.LimeGreen;
                         double y = RulerHeight + row * RowHeight;
                         const double thickness = 3;
                         for (int i = first; i <= last; i++)
@@ -422,7 +422,7 @@ internal sealed class Timeline(MainView ui) : Surface
                 Header = MainView.BakeRagdollCommand,
                 IsEnabled = ui.CanBakeRagdoll
             };
-            Hints.Set(bake,"Bake ragdoll to keyframes",ui.Mode != MainView.PhysicsMode.Precomputed
+            Hints.Set(bake,"Bake Ragdoll to Keyframes",ui.Mode != MainView.PhysicsMode.Precomputed
                 ? "Turn on Calculated Physics, then select the frames you want to keep."
                 : ui.part.Primitive != null
                     ? ui.CanBakeRagdoll ? "Save this shape’s position and rotation on the selected frames. Existing keys there will be replaced."
@@ -463,7 +463,7 @@ internal sealed class Timeline(MainView ui) : Surface
             return;
         }
         // The second press must not toggle a key or undo the first Ctrl click.
-        if (!ruler && !label && buttons.IsLeftButtonPressed && e.ClickCount == 2 &&
+        if (!ruler && !label && buttons.IsLeftButtonPressed && !e.KeyModifiers.HasFlag(KeyModifiers.Alt) && e.ClickCount == 2 &&
             ui.part == layers[row].Source && Frame(p) == tip)
         {
             e.Handled = true;
@@ -481,12 +481,18 @@ internal sealed class Timeline(MainView ui) : Surface
             return;
         }
         if (label) { ui.interval.Clear(); ui.Draw(); return; }
-        if (buttons.IsMiddleButtonPressed)
+        copying = !ruler && e.KeyModifiers.HasFlag(KeyModifiers.Alt);
+        if (buttons.IsMiddleButtonPressed || copying && buttons.IsLeftButtonPressed)
         {
-            if (!ui.part.Keys.ContainsKey(anchor)) return;
-            if (!ui.interval.Contains(anchor)) { ui.interval.Clear(); ui.interval.Add(anchor); }
+            if (!copying && !ui.part.Keys.ContainsKey(anchor)) return;
+            if (!ui.interval.Contains(anchor))
+            {
+                if (ui.part.Stored(anchor) == null && !ui.part.Ragdoll.Contains(anchor)) return;
+                ui.interval.Clear();
+                ui.interval.Add(anchor);
+            }
             original.Clear();
-            original.UnionWith(ui.interval.Where(ui.part.Keys.ContainsKey));
+            original.UnionWith(copying ? ui.interval : ui.interval.Where(ui.part.Keys.ContainsKey));
             mode = ActionMode.Move;
             delta = 0;
             blocked = false;
@@ -516,13 +522,21 @@ internal sealed class Timeline(MainView ui) : Surface
     void PreviewMove(int frame)
     {
         delta = Math.Clamp(frame - anchor, -original.Min(), ui.scene.End - original.Max());
-        blocked = original.Any(i => ui.part.Keys.ContainsKey(i + delta) && !original.Contains(i + delta));
+        blocked = copying
+            ? original.Any(i => original.Contains(i+delta) || ui.part.Stored(i+delta) != null || ui.part.Ragdoll.Contains(i+delta))
+            : original.Any(i => ui.part.Keys.ContainsKey(i + delta) && !original.Contains(i + delta));
         ui.RequestFrame(this);
     }
 
     void CommitMove()
     {
-        if (blocked || delta == 0 || !original.All(ui.part.Keys.ContainsKey)) return;
+        if (blocked || delta == 0) return;
+        if (copying)
+        {
+            DuplicateInterval();
+            return;
+        }
+        if (!original.All(ui.part.Keys.ContainsKey)) return;
         var keys = ui.part.Keys;
         var moving = original.Select(i => (Frame: i, Pose: keys[i])).ToArray();
         ui.Record();
@@ -535,6 +549,38 @@ internal sealed class Timeline(MainView ui) : Surface
         }
         rangeStart = anchor + delta;
         ui.Seek(anchor + delta);
+        ui.Refresh();
+    }
+
+    void DuplicateInterval()
+    {
+        var source = ui.part;
+        // Snapshot before inserting keys: inserting even one changes interpolation.
+        List<(int Frame, Pose Pose, bool Sample)> poses = [];
+        foreach (int frame in original.Order())
+        {
+            if (source.Stored(frame) is { } stored)
+                poses.Add((frame+delta,ClonePose(stored),source.Samples.ContainsKey(frame)));
+            else if ((!original.Contains(frame-1) || !original.Contains(frame+1)) &&
+                source.Keys.Count > 0 && frame > source.Keys.Keys[0] && frame < source.Keys.Keys[^1])
+            {
+                // A selection may start or end between two authored keys.
+                var pose = new Pose { Flag = 1, Curve = source.CurveAt(frame), Rotation = source.Primitive == null ? null : source.RotationAt(frame) };
+                source.Sample(frame,pose.Points);
+                poses.Add((frame+delta,pose,false));
+            }
+        }
+        var ragdoll = original.Where(source.Ragdoll.Contains).Select(f => f+delta).ToArray();
+        if (poses.Count == 0 && ragdoll.Length == 0) return;
+        ui.Record();
+        foreach (var (frame,pose,sample) in poses)
+            if (sample) source.Samples.Add(frame,pose);
+            else source.PutKey(frame,pose);
+        source.Ragdoll.UnionWith(ragdoll);
+        ui.interval.Clear();
+        foreach (int frame in original) ui.interval.Add(frame+delta);
+        rangeStart = anchor+delta;
+        ui.Seek(anchor+delta);
         ui.Refresh();
     }
 
@@ -555,7 +601,7 @@ internal sealed class Timeline(MainView ui) : Surface
         if (mode == ActionMode.None)
         {
             int i = Row(p);
-            string? hint = p.Y < Top + RulerHeight ? "Preview a frame"
+            string? hint = p.Y < Top + RulerHeight ? "Preview a Frame"
                 : i >= 0 && i < layers.Length ? $"{layers[i].Source.Name} in {layers[i].Model.Name}" : null;
             if (hint != hover)
             {
@@ -563,12 +609,17 @@ internal sealed class Timeline(MainView ui) : Surface
                 if (hint == null) ToolTip.SetTip(this,null);
                 else Hints.Set(this,hint,p.Y < Top + RulerHeight
                     ? "Drag along the ruler to preview motion without changing your selection."
-                    : "Drag or Shift-click to select a range. Ctrl-click to add or remove a frame.\nDrag a key with the middle mouse button to move it. Right-click for motion and physics options.");
+                    : "Drag or Shift-click to select a range. Ctrl-click to add or remove a frame.\nMiddle-drag a key to move it. Alt-drag a selection to duplicate it. Red means the destination is occupied. Right-click for motion and physics options.");
             }
             return;
         }
         int n = Frame(p);
-        if (n == tip) return;
+        if (mode == ActionMode.Move && !copying && e.KeyModifiers.HasFlag(KeyModifiers.Alt))
+        {
+            copying = true;
+            original.UnionWith(ui.interval);
+        }
+        else if (n == tip) return;
         tip = n;
         if (mode == ActionMode.Scrub) ui.Scrub(tip);
         else if (mode == ActionMode.Move) PreviewMove(tip);

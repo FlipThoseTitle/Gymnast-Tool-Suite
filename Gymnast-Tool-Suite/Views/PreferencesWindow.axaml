@@ -39,16 +39,16 @@
   </Window.Styles>
   <StackPanel>
     <StackPanel Margin="16,12" Spacing="9">
-      <TextBlock Classes="title" Text="Scene playback"/>
+      <TextBlock Classes="title" Text="Scene Playback"/>
       <Grid ColumnDefinitions="*,80,32">
-        <TextBlock VerticalAlignment="Center" Text="Scene frame rate"/>
+        <TextBlock VerticalAlignment="Center" Text="Scene Frame Rate"/>
         <TextBox Name="Speed" Grid.Column="1"/>
         <TextBlock Grid.Column="2" VerticalAlignment="Center" Margin="7,0,0,0" Text="fps"/>
       </Grid>
       <Border Height="1" Background="#C2C8D0"/>
-      <TextBlock Classes="title" Text="Animation import"/>
+      <TextBlock Classes="title" Text="Animation Import"/>
       <Grid ColumnDefinitions="*,190" RowDefinitions="Auto,Auto" RowSpacing="7">
-        <TextBlock VerticalAlignment="Center" Text="Import mode"/>
+        <TextBlock VerticalAlignment="Center" Text="Import Mode"/>
         <ComboBox Name="ModePicker" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="1">
           <ComboBoxItem Content="Original"/>
           <ComboBoxItem Content="Unbake"/>
@@ -62,7 +62,7 @@
         </ComboBox>
       </Grid>
       <Border Height="1" Background="#C2C8D0"/>
-      <TextBlock Classes="title" Text="Shadow direction"/>
+      <TextBlock Classes="title" Text="Shadow Direction"/>
       <TextBlock Text="Drag the light on the sphere." Foreground="#414C5A"/>
       <Grid ColumnDefinitions="108,*,80,32" RowDefinitions="32,32,36">
         <local:ShadowSphere Grid.RowSpan="3" HorizontalAlignment="Left" Margin="3,0" Width="92" Height="92"
@@ -77,7 +77,7 @@
       </Grid>
       <TextBlock Name="Error" IsVisible="False" Foreground="#9F1A16" TextWrapping="Wrap"/>
       <Border Height="1" Background="#C2C8D0"/>
-      <TextBlock Classes="title" Text="Viewport renderer"/>
+      <TextBlock Classes="title" Text="Viewport Renderer"/>
       <SelectableTextBlock Name="Device" TextWrapping="Wrap"/>
     </StackPanel>
     <Border BorderBrush="#B9C0CA" BorderThickness="0,1,0,0" Background="#E3E7EC" Padding="16,10">

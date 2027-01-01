@@ -17,7 +17,7 @@
   <Grid RowDefinitions="*,46">
     <Grid ColumnDefinitions="162,*">
       <Grid RowDefinitions="Auto,*" Margin="7">
-        <TextBox Name="Search" PlaceholderText="Search keybinds…" Margin="0,0,0,6"/>
+        <TextBox Name="Search" PlaceholderText="Search Keybinds…" Margin="0,0,0,6"/>
         <ListBox Name="Categories" Grid.Row="1" Background="Transparent" BorderThickness="0"/>
       </Grid>
       <Border Grid.Column="1" BorderBrush="#B9C0CA" BorderThickness="1,0,0,0" Background="White">

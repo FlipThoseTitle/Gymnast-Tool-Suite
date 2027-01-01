@@ -81,12 +81,12 @@ public partial class MainView
         var children = com == null ? map.Values.Where(n => n.Type == "Node") :
             com.A.Where(a => a.Key.StartsWith("ChildNode", StringComparison.Ordinal))
                  .Select(a => map.GetValueOrDefault(a.Value)).OfType<Element>().Where(n => n.Point && n != com);
-        if (includeCenter && com != null) children = children.Append(com);
+        if (includeCenter && com != null) children = children.Where(n => n.F("Fixed") == 0).Append(com);
         SelectGroup(m, keep == null ? children : keep.Concat(children));
     }
     async void AddNameText(Model owner, Element[] items, bool prefix)
     {
-        string title = prefix ? "Add prefix" : "Add suffix";
+        string title = prefix ? "Add Prefix" : "Add Suffix";
         var input = new TextBox { PlaceholderText = prefix ? "Prefix" : "Suffix" };
         string message = $"Apply to {items.Length} selected elements.";
         while (await Dialog(title, message, "Apply", input))
@@ -124,7 +124,7 @@ public partial class MainView
         {
             Add("Select Model", () => SelectModel(m));
             Add("Select All Elements", () => SelectGroup(m, m.Items));
-            Add("Add Into Model…", () => { FocusTarget(); Run("Add Into Model…"); });
+            Add("Add into Model…", () => { FocusTarget(); Run("Add into Model…"); });
             menu.Items.Add(new Separator());
             Add("Delete Model", () => DeleteModel(m));
         }
@@ -136,7 +136,7 @@ public partial class MainView
             if (source.Primitive == null)
             {
                 Add("Import Animation…", () => { FocusTarget(); Run("Animation…"); });
-                Add("Export Source XML…", () => { FocusTarget(); Run("Active XML only"); });
+                Add("Export Source XML…", () => { FocusTarget(); Run("Active XML Only"); });
             }
             menu.Items.Add(new Separator());
             Add(selectedSources.Contains(source) && selectedSources.Count > 1 ? "Delete Selected Sources" : "Delete Source", () => DeleteSource(m, source));
@@ -151,8 +151,8 @@ public partial class MainView
                 if (m == model && selected.Count > 1 && (item == null || selected.Contains(item)))
                 {
                     var items = selected.ToArray();
-                    Add("Add prefix…", () => AddNameText(m, items, true));
-                    Add("Add suffix…", () => AddNameText(m, items, false));
+                    Add("Add Prefix…", () => AddNameText(m, items, true));
+                    Add("Add Suffix…", () => AddNameText(m, items, false));
                     menu.Items.Add(new Separator());
                 }
                 foreach (string name in new[] { "Cut", "Copy", "Duplicate", "Delete" })

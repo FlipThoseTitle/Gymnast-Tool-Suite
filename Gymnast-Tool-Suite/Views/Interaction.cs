@@ -42,6 +42,22 @@ internal partial class Viewport
         var step = Quaternion.CreateFromAxisAngle(spin, (float)(motion.Length / BallRadius));
         return Quaternion.Normalize(step * freeRotation);
     }
+    float RingAngle(Vector start, Vector end)
+    {
+        float facing = axis == default ? 1 : V.Dot(axis, Forward);
+        if (Abs(facing) <= .15f)
+        {
+            // An edge-on ring projects to a line. Follow its camera-facing arc.
+            var tangent = V.Normalize(V.Cross(axis, -Forward));
+            var motion = end - start;
+            return .012f * V.Dot(tangent, Right * (float)motion.X - Up * (float)motion.Y);
+        }
+        // Screen Y points down, so clockwise is positive around Forward.
+        double cross = start.X * end.Y - start.Y * end.X;
+        double dot = start.X * end.X + start.Y * end.Y;
+        return (float)Atan2(cross, dot) * MathF.Sign(facing);
+    }
+
     V axis, pivot, hover;
     Point? gizmo;
     bool right, boxing, extendBox, hoverCenter, navigated;
@@ -99,7 +115,7 @@ internal partial class Viewport
     }
     (Model?, Element?) Hit(Point p)
     {
-        if (ui.tool != "Capsule tool" && Show("Center of Mass") && (Creating || ui.filter is "Free selection" or "Nodes only"))
+        if (ui.tool != "Capsule tool" && Show("Center of Mass") && (Creating || ui.filter is "Free Selection" or "Nodes Only"))
             foreach (var target in massTargets.AsEnumerable().Reverse())
                 if ((!Creating || target.model == ui.model) && ((Vector)(p - target.point)).Length <= 10)
                     return (target.model, target.item);
@@ -112,14 +128,14 @@ internal partial class Viewport
             depth.Begin(2*r+1, 2*r+1, center, Right, Up, Forward, zoom*dpi, ortho, true);
             depth.PickRegion((int)Ceiling(W*dpi), (int)Ceiling(H*dpi), (int)(p.X*dpi), (int)(p.Y*dpi));
             var models = ui.scene.Models.Where(m => !Creating || m == ui.model).Select(m => (m, idx: m.Index(), pos: ui.Positions(m))).ToArray();
-            if (!Creating && ui.filter is "Free selection" or "Figures only")
+            if (!Creating && ui.filter is "Free Selection" or "Figures Only")
                 foreach (var (model, idx, pos) in models) DrawPose(model, idx, pos, false);
-            if (Creating ? ui.tool == "Capsule tool" : ui.filter is "Free selection" or "Edges only")
+            if (Creating ? ui.tool == "Capsule tool" : ui.filter is "Free Selection" or "Edges Only")
             {
                 depth.Solid(true);
                 foreach (var (model, idx, pos) in models) DrawRig(model, idx, pos, 0);
             }
-            if (Creating || ui.filter is "Free selection" or "Nodes only")
+            if (Creating || ui.filter is "Free Selection" or "Nodes Only")
             {
                 depth.Solid(true);
                 foreach (var (model, idx, pos) in models) DrawRig(model, idx, pos, 1);
@@ -226,7 +242,7 @@ internal partial class Viewport
         bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         bool doubleClick = buttons.IsLeftButtonPressed && e.ClickCount == 2 && lastClickTool == ui.tool;
         lastClickTool = ui.tool;
-        if (doubleClick && ui.tool != "Capsule tool" && Show("Center of Mass") && ui.filter is "Free selection" or "Nodes only")
+        if (doubleClick && ui.tool != "Capsule tool" && Show("Center of Mass") && ui.filter is "Free Selection" or "Nodes Only")
         {
             foreach (var (owner, item, point) in massTargets)
                 if (((Vector)(point - down)).Length <= 10) { pendingSelection = () => ui.SelectChildren(owner, item, keep: shift && owner == ui.model ? ui.selected.ToArray() : null); break; }
@@ -297,6 +313,7 @@ internal partial class Viewport
             block = cube; blockSize = Blocks.Size(cube); blockRise = Blocks.Rise(cube);
         }
         moving = ui.model.Vertices(ui.selected);
+        moving.RemoveWhere(n => !n.IsBlock && n.F("Fixed") != 0 && !ui.selected.Contains(n));
         if (moving.Count == 0 || ui.tool is not ("Move" or "Select") && moving.Count < 2 && block == null &&
             !(ui.tool == "Rotate" && moving.First().IsBlock)) return;
         initialRotations = moving.Where(n => n.IsBlock).ToDictionary(n => n,n => n.Rotation);
@@ -311,8 +328,9 @@ internal partial class Viewport
             var visited = new HashSet<Element>();
             void AddDriver(Element n)
             {
-                if (!visited.Add(n)) return;
-                if (n.Type != "MacroNode" || n.F("NodesCount") == 0) { drivers.Add(n); return; }
+                if (!visited.Add(n) || !n.IsBlock && n.F("Fixed") != 0 && !ui.selected.Contains(n)) return;
+                if (n.Type == "CenterOfMass") drivers.Add(n);
+                else if (n.Type != "MacroNode" || n.F("NodesCount") == 0) { drivers.Add(n); return; }
                 foreach (var pair in n.A.Where(pair => pair.Key.StartsWith("ChildNode")))
                     if (index.TryGetValue(pair.Value,out var child) && child.Point) AddDriver(child);
             }
@@ -410,11 +428,7 @@ internal partial class Viewport
                 ui.Draw(); return;
             }
         }
-        if (ui.tool == "Rotate" && (axis == default || Abs(V.Dot(axis, Forward)) > .15f) && start.X * start.X + start.Y * start.Y > 64)
-        {
-            amount = (float)Atan2(start.Y * end.X - start.X * end.Y, start.X * end.X + start.Y * end.Y);
-            if (axis != default && V.Dot(axis, Forward) < 0) amount = -amount;
-        }
+        if (ui.tool == "Rotate" && !trackball) amount = RingAngle(start, end);
         if (trackball) freeRotation = RollBall(diff);
         var rot = trackball ? freeRotation : Quaternion.CreateFromAxisAngle(axis == default ? Forward : axis, amount);
         if (ui.tool == "Rotate")
@@ -426,7 +440,12 @@ internal partial class Viewport
             "Scale" => p + (axis == default ? p - pivot : V.Dot(p - pivot, axis) * axis) * (MathF.Exp(Clamp(amount, -6, 6)) - 1),
             _ => p + shift
         };
-        ui.model.Transform(moving, Change, ui.tool == "Scale" || e.KeyModifiers.HasFlag(KeyModifiers.Control), ui.tool == "Rotate" ? ui.joint : null); ui.ClampEdit(ui.model,initial); ui.Draw();
+        bool free = ui.tool == "Scale" || e.KeyModifiers.HasFlag(KeyModifiers.Control);
+        var joint = ui.tool == "Rotate" ? ui.joint : null;
+        ui.model.Transform(moving, Change, free, joint);
+        if (free) ui.ClampEdit(ui.model,initial);
+        else ui.ConstrainEdit(ui.model,initial,joint);
+        ui.Draw();
     }
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {

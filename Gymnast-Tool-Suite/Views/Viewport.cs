@@ -393,7 +393,7 @@ internal partial class Viewport : Surface
                         c.DrawLine(pen, P(rightEnd), tip);
                     }
                 }
-                else if (ui.tool == "Create Center Of Mass") DrawMass(c, origin, false);
+                else if (ui.tool == "Create Center of Mass") DrawMass(c, origin, false);
                 else c.DrawEllipse(ink, null, P(origin), 4, 4);
             }
             else if (ui.tool == "Capsule tool" && Hit(mouse).Item2 is { Type: "Edge" } edge)
@@ -674,7 +674,7 @@ internal partial class Viewport : Surface
         if (m == ui.model && Show("Nodes") && !ui.PickingPivot)
         {
             foreach (var macro in ui.selected)
-                if (macro.Type == "MacroNode")
+                if (macro.Type is "MacroNode" or "CenterOfMass")
                     foreach (var (key, name) in macro.A)
                         if (key.StartsWith("ChildNode", StringComparison.Ordinal) && items.TryGetValue(name, out var child))
                             macroChildren.Add(child);

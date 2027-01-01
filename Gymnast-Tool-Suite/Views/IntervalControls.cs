@@ -85,11 +85,11 @@ public partial class MainView
             bool all = AllRagdoll();
             bool some = !all && interval.Any(part.Ragdoll.Contains);
             ragdollButton.IsEnabled = part.Nodes.Any();
-            Hints.Set(interpolationField,"Motion between keyframes",spans.Length == 0
+            Hints.Set(interpolationField,"Motion between Keyframes",spans.Length == 0
                 ? "Add two keyframes, then click between them to choose how the pose changes."
                 : "Step holds the first pose. Linear moves at a steady speed. Bézier smooths the motion. Fixed lets you edit each frame separately.");
             string where = interval.Count == 0 ? "the current frame" : "the selected frames";
-            Hints.Set(ragdollButton,all ? "Clear ragdoll motion" : "Set ragdoll motion",
+            Hints.Set(ragdollButton,all ? "Clear Ragdoll Motion" : "Set Ragdoll Motion",
                 !ragdollButton.IsEnabled ? "Select a layer with nodes to let physics move the model."
                 : all ? $"Stop using ragdoll physics on {where}."
                 : (some ? "Only some frames use ragdoll motion. " : "") +
