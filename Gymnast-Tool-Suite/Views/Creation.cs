@@ -63,9 +63,12 @@ public partial class MainView
             "Edge" or "Muscle" => mode == ConnectionMode.Skeleton || nodes.Length >= 2,
             "Triangle" => nodes.Length >= 3,
             "Capsule" => links.Length > 0 || nodes.Length == 2,
-            "MacroNode" or "CenterOfMass" => nodes.Length > 0,
+            "MacroNode" or "CenterOfMass" or "Tetrahedron" => nodes.Length > 0,
             _ => false
         };
+        bool fit = type == "Tetrahedron" && connect;
+        if (fit && !model.CanChangeType(nodes.ToHashSet()))
+            throw new InvalidDataException("Attached nodes and their anchors cannot be converted to MacroNodes.");
         if (!connect && location == null)
         {
             tool = type is "Cube" or "Trapezoid" ? type : command;
@@ -84,10 +87,15 @@ public partial class MainView
         selectedSections.Clear(); selectedSources.Clear(); modelSelected = false; joint = null;
         part = XmlTarget();
         part.Items.AddRange(created);
+        if (fit)
+        {
+            var corners = created.Where(e => e.Type == "Node").ToArray();
+            foreach (var node in nodes) node.ChangeNodeType("MacroNode", corners);
+        }
         if (created.Any(e => e.Type == "Node")) show.Add("Nodes");
         if (type == "Tetrahedron") show.Add("Edges");
         string selectType = type == "Tetrahedron" ? "Node" : type;
-        selected = [.. created.Where(e => e.Type == selectType)];
+        selected = fit ? [.. nodes] : [.. created.Where(e => e.Type == selectType)];
         if (type == "MacroNode") model.Apply();
         Refresh();
     }

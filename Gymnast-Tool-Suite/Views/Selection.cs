@@ -84,6 +84,29 @@ public partial class MainView
         if (includeCenter && com != null) children = children.Append(com);
         SelectGroup(m, keep == null ? children : keep.Concat(children));
     }
+    async void AddNameText(Model owner, Element[] items, bool prefix)
+    {
+        string title = prefix ? "Add prefix" : "Add suffix";
+        var input = new TextBox { PlaceholderText = prefix ? "Prefix" : "Suffix" };
+        string message = $"Apply to {items.Length} selected elements.";
+        while (await Dialog(title, message, "Apply", input))
+        {
+            string text = input.Text?.Trim() ?? "";
+            if (text.Length == 0) return;
+            try
+            {
+                owner.RenameMany(items.ToDictionary(e => e, e => prefix ? text + e.Name : e.Name + text), Record);
+                Refresh();
+                return;
+            }
+            catch (Exception error) when (error is System.Xml.XmlException or InvalidDataException)
+            {
+                message = error.Message;
+                input = new TextBox { Text = text };
+            }
+        }
+    }
+
     internal ContextMenu Actions(Model m, Part source, Element? item = null, bool root = false, bool sceneMenu = false)
     {
         var menu = new ContextMenu();
@@ -125,6 +148,13 @@ public partial class MainView
                 if (source.Primitive != null && !source.Layer)
                     Add("Add to Timeline", () => { FocusTarget(); Layer(source); });
                 if (item?.Type == "CenterOfMass") Add("Select Child Nodes", () => SelectChildren(m, item, includeCenter: false));
+                if (m == model && selected.Count > 1 && (item == null || selected.Contains(item)))
+                {
+                    var items = selected.ToArray();
+                    Add("Add prefix…", () => AddNameText(m, items, true));
+                    Add("Add suffix…", () => AddNameText(m, items, false));
+                    menu.Items.Add(new Separator());
+                }
                 foreach (string name in new[] { "Cut", "Copy", "Duplicate", "Delete" })
                     Add(name, () => { FocusTarget(); Run(name); });
                 menu.Items.Add(new Separator());

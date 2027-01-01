@@ -158,11 +158,11 @@ public partial class MainView
         .Where(p => p != part && p.Nodes.Any() && !p.Name.EndsWith(".obj", StringComparison.OrdinalIgnoreCase)
             && !p.Name.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase));
 
-    internal HashSet<Element> ChildSelection { get; } = [];
+    internal ChildEdit? ChildSelection { get; private set; }
     internal bool PickingSource { get; private set; }
     internal Part? HoverSource { get; private set; }
 
-    async Task<(bool Accepted, Element? Node)> PickPivot(int start, Element? macro = null, int remaining = 0)
+    async Task<(bool Accepted, Element? Node)> PickPivot(int start, ChildEdit? edit = null, int remaining = 0)
     {
         bool pickSource = remaining > 0;
         var root = (Grid)Content!;
@@ -171,8 +171,10 @@ public partial class MainView
             Text = $"Select a Pivot Node for frame {start}   ·   Enter or click empty space to use file positions   ·   Esc to cancel\nRight-drag to orbit   ·   Shift + right-drag to pan   ·   Wheel or Ctrl + right-drag to zoom",
             Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap
         };
-        string ChildrenHint() => $"Choose child nodes for {macro?.Name}  ·  {ChildSelection.Count} selected  ·  Enter or empty space to finish  ·  Esc to cancel";
-        if (macro != null) hint.Text = ChildrenHint();
+        string ChildrenHint() => (edit!.Count == 1 ? $"Choose child nodes for {edit.Label}" :
+            $"{edit.Count} MacroNodes · Gold = all, orange = some · Click orange to add to all") +
+            $"  ·  {edit.Selected} selected  ·  Enter or empty space to finish  ·  Esc to cancel";
+        if (edit != null) hint.Text = ChildrenHint();
         const string sourceHint = "Select another XML for the remaining nodes  ·  Esc to cancel";
         if (pickSource) hint.Text = sourceHint;
         var overlay = new Grid
@@ -245,10 +247,10 @@ public partial class MainView
             else if (buttons.IsLeftButtonPressed)
             {
                 var node = camera.PivotAt(e.GetPosition(camera));
-                if (macro == null || node == null) choice.TrySetResult((true, node));
+                if (edit == null || node == null) choice.TrySetResult((true, node));
                 else
                 {
-                    if (!ChildSelection.Add(node)) ChildSelection.Remove(node);
+                    edit.Toggle(node);
                     hint.Text = ChildrenHint();
                     UpdateFrame();
                 }
@@ -264,8 +266,9 @@ public partial class MainView
         overlay.PointerCaptureLost += (_, _) => { navigating = null; pointer = null; };
         overlay.DetachedFromVisualTree += (_, _) => choice.TrySetResult((false, null));
         var positions = Positions(model);
+        ChildSelection = edit;
         PickingSource = pickSource;
-        var candidates = macro == null ? part.Nodes : model.Items.Where(n => n.Type == "Node");
+        var candidates = edit == null ? part.Nodes : model.Items.Where(n => n.Type == "Node");
         PivotNodes = pickSource ? [] : candidates.Select(node => (node, positions[node.Name])).ToArray();
         pivotChoice = choice;
         try
@@ -278,6 +281,7 @@ public partial class MainView
         finally
         {
             if (pointer?.Captured == overlay) pointer.Capture(null);
+            ChildSelection = null;
             PickingSource = false;
             HoverSource = null;
             pivotChoice = null;
@@ -302,7 +306,14 @@ internal partial class Viewport
         }
         var outline = new Pen(Brushes.White, 1);
         foreach (var (node, position) in ui.PivotNodes)
-            c.DrawEllipse(ui.ChildSelection.Contains(node) ? gold : Brushes.Black, outline, P(position), 5, 5);
+        {
+            int uses = ui.ChildSelection?.Uses(node) ?? 0;
+            var fill = uses == 0 ? Brushes.Black : uses == ui.ChildSelection!.Count ? gold : Brushes.DarkOrange;
+            var point = P(position);
+            c.DrawEllipse(fill, outline, point, 5, 5);
+            if (uses > 0 && uses < ui.ChildSelection!.Count)
+                c.DrawLine(outline, point - new Vector(3, 0), point + new Vector(3, 0));
+        }
         if (ui.HoveredPivot is { } hover)
         {
             var point = P(ui.PivotNodes.First(pair => pair.Node == hover).Position);

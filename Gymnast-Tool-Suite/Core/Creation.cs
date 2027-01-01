@@ -52,19 +52,26 @@ internal static class Creation
         }
     }
 
-    // Project three perpendicular arms into the view so all four handles
-    // are distinct even in an orthographic view. Match the weapon rig lengths.
-    internal static V[] TetrahedronPoints(V origin, V right, V up, bool ground)
+    // Weapon rig order: node 2 is the pivot, nodes 1, 3 and 4 define +Y, +Z and +X.
+    internal static V[] TetrahedronPoints(V origin, bool ground, Element[]? nodes = null)
     {
-        if (right == default || up == default) { right = V.UnitX; up = V.UnitY; }
-        V depth = V.Cross(right,up)/MathF.Sqrt(3);
-        V horizontal = right/MathF.Sqrt(6), vertical = up/MathF.Sqrt(2);
-        V[] points = [100*(2*horizontal+depth), V.Zero,
-            50*(-horizontal+vertical+depth), 50*(-horizontal-vertical+depth)];
-        V shift = origin-(points[0]+points[2]+points[3])/4;
-        if (ground) shift.Y = Math.Max(shift.Y,-points.Min(p => p.Y));
-        for (int i=0;i<points.Length;i++) points[i] += shift;
-        return points;
+        V size = new(50, 100, 50);
+        if (nodes is { Length: > 0 })
+        {
+            V min = nodes[0].Position, max = min;
+            foreach (var node in nodes)
+            {
+                min = V.Min(min, node.Position);
+                max = V.Max(max, node.Position);
+            }
+            // Each far face uses at most one third of its axis, so even the
+            // opposite box corner lies inside the tetrahedron. A single point
+            // sits at the centroid of a standard weapon rig.
+            origin = min - size / 4;
+            size += 3 * (max - min);
+        }
+        if (ground) origin.Y = Math.Max(0, origin.Y);
+        return [origin + size.Y * V.UnitY, origin, origin + size.Z * V.UnitZ, origin + size.X * V.UnitX];
     }
 
     internal static List<Element> Build(Model model, string type, Element[] nodes, Element[] links,
@@ -106,7 +113,7 @@ internal static class Creation
         }
         if (type == "Tetrahedron")
         {
-            var corners = TetrahedronPoints(origin,right,up,ground).Select(p => Add("Node",p)).ToArray();
+            var corners = TetrahedronPoints(origin, ground, nodes).Select(p => Add("Node",p)).ToArray();
             for (int i=0;i<corners.Length;i++)
                 for (int j=0;j<i;j++) Link("Edge",corners[i],corners[j]);
             return result;

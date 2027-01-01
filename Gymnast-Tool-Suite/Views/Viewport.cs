@@ -367,7 +367,7 @@ internal partial class Viewport : Surface
                 var rightEnd = origin + Right * 15;
                 if (ui.tool == "Create Tetrahedron")
                 {
-                    var corners = Creation.TetrahedronPoints(origin,Right,Up,ui.scene.Ground);
+                    var corners = Creation.TetrahedronPoints(origin, ui.scene.Ground);
                     var pen = new Pen(ink,1.7);
                     for (int i=0;i<corners.Length;i++)
                     {
@@ -456,6 +456,9 @@ internal partial class Viewport : Surface
     readonly List<(Point point, float depth, bool selected, bool cloth)> nodeDots = [];
     static readonly IBrush nodeInk = Brush.Parse("#090909"), nodeBorder = Brush.Parse("#111111"), nodeSelected = Brush.Parse("#FFD000");
     readonly List<Point> fixedPoints = [];
+    readonly HashSet<Element> macroChildren = [];
+    readonly List<Point> childPoints = [];
+    static readonly Pen childOutline = new(ink, 3.5), childRing = new(Brushes.DeepSkyBlue, 2);
     readonly List<(V position, bool active)> markers = [];
     void DrawScene(DrawingContext context)
     {
@@ -599,7 +602,7 @@ internal partial class Viewport : Surface
         // Let the GPU resolve the samples while we prepare the floor and markers.
         gpu?.BeginResolve();
         DrawBackground(context);
-        nodeDots.Clear(); fixedPoints.Clear(); markers.Clear(); massTargets.Clear(); computedTargets.Clear();
+        nodeDots.Clear(); fixedPoints.Clear(); childPoints.Clear(); markers.Clear(); massTargets.Clear(); computedTargets.Clear();
         if (Show("Nodes") && (!ui.PickingPivot || ui.PickingSource))
         {
             float distance = (float)(H * 1.45) / zoom;
@@ -612,6 +615,7 @@ internal partial class Viewport : Surface
                 if (point.X < -7 || point.X > W + 7 || point.Y < -7 || point.Y > H + 7) continue;
                 nodeDots.Add((point, z, ui.selected.Contains(node), node.F("Cloth") != 0));
                 if (pinned) fixedPoints.Add(point);
+                if (macroChildren.Contains(node)) childPoints.Add(point);
             }
         }
         foreach (var (model, node, position) in centersOfMass)
@@ -640,6 +644,12 @@ internal partial class Viewport : Surface
             if (dot.cloth && dot.selected) context.DrawEllipse(nodeSelected, null, dot.point, 6, 6);
             context.DrawEllipse(dot.cloth ? Brushes.Red : dot.selected ? nodeSelected : contrast ? Brushes.White : nodeInk, null, dot.point, radius, radius);
         }
+        // Keep the center visible for selection and cloth colors.
+        foreach (var p in childPoints)
+        {
+            context.DrawEllipse(null, childOutline, p, 7, 7);
+            context.DrawEllipse(null, childRing, p, 7, 7);
+        }
         foreach (var p in fixedPoints) context.DrawRectangle(null, fixedPen, new(p.X - 6, p.Y - 6, 12, 12));
         foreach (var (position, active) in markers) DrawMass(context, position, active);
     }
@@ -656,11 +666,19 @@ internal partial class Viewport : Surface
     void ClearPose()
     {
         figures.Clear(); meshLength = 0;
-        links.Clear(); nodes.Clear(); centersOfMass.Clear();
+        links.Clear(); nodes.Clear(); macroChildren.Clear(); centersOfMass.Clear();
     }
 
     void PrepareRig(Model m, Dictionary<string, Element> items, Dictionary<string, V> pos)
     {
+        if (m == ui.model && Show("Nodes") && !ui.PickingPivot)
+        {
+            foreach (var macro in ui.selected)
+                if (macro.Type == "MacroNode")
+                    foreach (var (key, name) in macro.A)
+                        if (key.StartsWith("ChildNode", StringComparison.Ordinal) && items.TryGetValue(name, out var child))
+                            macroChildren.Add(child);
+        }
         bool hasCenter = false, showMass = Show("Center of Mass");
         foreach (var e in items.Values)
         {

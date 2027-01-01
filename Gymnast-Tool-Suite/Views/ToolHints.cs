@@ -62,7 +62,7 @@ internal static class Hints
             "Create Edges" => ("Connect nodes in order", "Select two or more nodes to join them in a chain. With fewer selected, click to place a new edge."),
             "Create Muscle" => ("Create a muscle", "Select two nodes to link them. On a chain, each muscle spans one joint. With fewer than two nodes, click to place a new pair."),
             "Create Triangle" => ("Create triangles", "Select three nodes for one face. More nodes create a face for every group of three. With fewer, click to place a complete triangle."),
-            "Create Tetrahedron" => ("Create a tetrahedron", "Click to place four nodes joined by six edges. Choose Create MacroNode next to attach a point to all four."),
+            "Create Tetrahedron" => ("Create a tetrahedron", "Select regular nodes to enclose them in one tetrahedron and convert them to MacroNodes that follow its corners. With none selected, click to place the pivot."),
             "Create Capsule" => ("Create capsules", "Add one per selected edge or muscle. Select two nodes to use or create an edge, or click to place a new capsule."),
             "Connect All Edges" or "Connect All Muscles" => (name, "Connect every pair of selected nodes that has no link yet. This can make joints too stiff to bend."),
             "Generate Automatic Muscles…" => ("Preview automatic muscles", "Suggest muscles from the existing edges. Adjust how freely joints bend before you apply the changes."),

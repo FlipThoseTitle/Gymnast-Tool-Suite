@@ -84,6 +84,13 @@ public class Element
         MacroOffset = target - weighted;
     }
 
+    internal void ChangeNodeType(string type, Element[]? children = null)
+    {
+        if (Type == type) return;
+        this["Type"] = type;
+        SetChildren(children ?? []);
+    }
+
     public void SetChildren(Element[] children)
     {
         if (children.Distinct().Count() != children.Length ||
@@ -295,19 +302,36 @@ public class Model
         foreach (var e in p.Items) if (!taken.Add(e.Name)) throw new InvalidDataException($"Name conflict in {Name} · {e.Name}");
         Parts.Add(p);
     }
-    public void Rename(Element e, string name)
+    internal bool CanChangeType(HashSet<Element> targets) =>
+        !Parts.Any(p => p.Anchor != null && (p.Items.Any(targets.Contains) || targets.Any(t => t.Name == p.Anchor)));
+
+    public void Rename(Element e, string name) => RenameMany(new() { [e] = name });
+
+    internal void RenameMany(Dictionary<Element, string> changes, Action? record = null)
     {
-        XmlConvert.VerifyNCName(name);
-        if (Items.Any(x => x != e && x.Name == name)) throw new InvalidDataException("Name already used in this model.");
-        var map = new Dictionary<string, string> { { e.Name, name } };
+        var taken = Items.Where(e => !changes.ContainsKey(e)).Select(e => e.Name).ToHashSet();
+        foreach (var name in changes.Values)
+        {
+            XmlConvert.VerifyNCName(name);
+            if (!taken.Add(name)) throw new InvalidDataException($"Name already used in this model: {name}");
+        }
+        var map = changes.ToDictionary(pair => pair.Key.Name, pair => pair.Value);
+        // Move keys simultaneously so A -> AA and AA -> AAA cannot overwrite each other.
+        void RemapPoints(Dictionary<string, V> points)
+        {
+            var moved = points.Where(pair => map.ContainsKey(pair.Key)).ToArray();
+            foreach (var pair in moved) points.Remove(pair.Key);
+            foreach (var pair in moved) points[map[pair.Key]] = pair.Value;
+        }
+        record?.Invoke();
         foreach (var p in Parts)
         {
-            if (p.Anchor == e.Name) p.Anchor = name;
-            if (p.Offsets.Remove(e.Name, out var offset)) p.Offsets[name] = offset;
+            if (p.Anchor != null && map.TryGetValue(p.Anchor, out var anchor)) p.Anchor = anchor;
+            RemapPoints(p.Offsets);
+            foreach (var pose in p.AllPoses) RemapPoints(pose.Points);
         }
         foreach (var x in Items) x.Remap(map);
-        foreach (var pose in Parts.SelectMany(p => p.AllPoses)) if (pose.Points.Remove(e.Name, out var v)) pose.Points[name] = v;
-        e.Name = name;
+        foreach (var (element, name) in changes) element.Name = name;
     }
     public Dictionary<string, V> Positions(int frame = -1) => Positions(frame, new());
 

@@ -400,10 +400,10 @@ public partial class MainView
             return;
         }
         if (!batch) Field("Name", x.Name, s => owner.Rename(x, s));
-        if (!batch && x.Type is ("Node" or "MacroNode"))
+        if (targets.All(t => t.Type is "Node" or "MacroNode"))
         {
-            var types = new ComboBox { ItemsSource = new[] { "Node", "MacroNode" }, SelectedItem = x.Type,
-                HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = source.Anchor == null && !owner.Parts.Any(p => p.Anchor == x.Name) };
+            var types = new ComboBox { ItemsSource = new[] { "Node", "MacroNode" }, SelectedItem = CommonValue(targets, "Type"), PlaceholderText = "Mixed",
+                HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = owner.CanChangeType(targets) };
             var row = new Grid { ColumnDefinitions = new("108,*") };
             row.Children.Add(new TextBlock { Text = "Type", Margin = new(5, 0), VerticalAlignment = VerticalAlignment.Center });
             Grid.SetColumn(types, 1);
@@ -411,25 +411,41 @@ public partial class MainView
             Fields.Children.Add(row);
             types.SelectionChanged += (_, _) =>
             {
-                if (types.SelectedItem is not string type || x.Type == type) return;
-                Stop(); Record();
-                x["Type"] = type;
-                x.SetChildren([]);
+                if (types.SelectedItem is not string type || targets.All(t => t.Type == type)) return;
+                Record();
+                foreach (var target in targets) target.ChangeNodeType(type);
                 Refresh();
             };
-            if (x.Type == "MacroNode") Fields.Children.Add(Btn("Set up child nodes…", async () =>
+            if (targets.All(t => t.Type == "MacroNode"))
             {
-                Stop();
-                ChildSelection.Clear();
-                var (accepted, _) = await PickPivot(0, x);
-                if (accepted && ChildSelection.Count > 0)
+                var setup = Btn("Set up child nodes…", async () =>
+                {
+                    Stop();
+                    ChildEdit edit;
+                    try { edit = new ChildEdit(owner, targets); }
+                    catch (InvalidDataException error) { await Dialog("Child nodes", error.Message); return; }
+                    var (accepted, _) = await PickPivot(0, edit);
+                    if (!accepted) return;
+                    edit.Apply(Record);
+                    Refresh();
+                });
+                setup.Classes.Add("importAction");
+                setup.HorizontalContentAlignment = HorizontalAlignment.Center;
+                var clear = Btn("Clear children", () =>
                 {
                     Record();
-                    x.SetChildren(ChildSelection.ToArray());
+                    foreach (var target in targets) target.SetChildren([]);
                     Refresh();
-                }
-                ChildSelection.Clear();
-            }));
+                });
+                clear.IsEnabled = targets.Any(t => t.F("NodesCount") > 0);
+                clear.Classes.Add("importAction");
+                clear.HorizontalContentAlignment = HorizontalAlignment.Center;
+                var actions = new Grid { ColumnDefinitions = new("3*,2*"), ColumnSpacing = 5, Margin = new(5) };
+                Grid.SetColumn(clear, 1);
+                actions.Children.Add(setup);
+                actions.Children.Add(clear);
+                Fields.Children.Add(actions);
+            }
         }
         string[] flags = ["Fixed", "Visible", "Collisible", "Cloth"];
         bool derived = owner.Parts.Any(p => p.Anchor != null && p.Nodes.Any(targets.Contains));
