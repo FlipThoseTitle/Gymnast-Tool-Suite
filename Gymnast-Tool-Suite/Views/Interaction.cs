@@ -13,6 +13,7 @@ internal partial class Viewport
     Func<V,V,V>? intervalChange;
     IPointer? intervalPointer;
     string? intervalSnapshot;
+    string? geometrySnapshot;
     bool intervalFree;
 
     internal bool CancelIntervalDrag(Key key)
@@ -50,6 +51,7 @@ internal partial class Viewport
         return (float)((motion.X * line.X + motion.Y * line.Y) / Max(.001, line.Length * line.Length));
     }
 
+    internal bool BusyEditing => drag || boxing || right || EditingTrail || MovingPreview;
     bool drag, recorded, trackball, hoverBall;
     Quaternion freeRotation;
     Dictionary<Element,Quaternion> initialRotations = [];
@@ -129,7 +131,7 @@ internal partial class Viewport
     }
     HashSet<Element> moving = [];
     Dictionary<Element, V> initial = [];
-    bool Creating => ui.tool.StartsWith("Create ", StringComparison.Ordinal) || ui.tool is "Trapezoid" or "Node" or "Edge" or "Muscle" or "Capsule tool" or "Triangle tool" or "Cube";
+    bool Creating => ui.tool == "Extrude" || ui.tool.StartsWith("Create ", StringComparison.Ordinal) || ui.tool is "Trapezoid" or "Node" or "Edge" or "Muscle" or "Capsule tool" or "Triangle tool" or "Cube";
     static double Distance(Point p, Point a, Point b)
     {
         Vector v = b - a;
@@ -264,6 +266,7 @@ internal partial class Viewport
             else Turn(delta);
             ui.RequestFrame(this); return;
         }
+        if (ui.tool == "Extrude") { ui.PlaceExtrusion(Placement(mouse)); e.Handled = true; return; }
         trackball = false; recorded = false; drag = false; axis = default; plane = default; moving.Clear();
         if (PreviewGizmo && e.KeyModifiers!=KeyModifiers.None) { e.Handled=true; return; }
         if (!shortcut && BeginPreviewMove(e)) { e.Handled = true; return; }
@@ -444,6 +447,7 @@ internal partial class Viewport
         if (!recorded)
         {
             if (intervalPointer != null) intervalSnapshot = ui.scene.Save();
+            else if (ui.ModellingMode) geometrySnapshot = ui.scene.Save();
             else ui.Record();
             recorded = true;
         }
@@ -496,7 +500,7 @@ internal partial class Viewport
             "Scale" => p + (axis == default ? p - pivot : V.Dot(p - pivot, axis) * axis) * (MathF.Exp(Clamp(amount, -6, 6)) - 1),
             _ => p + shift
         };
-        bool free = ui.tool == "Scale" || e.KeyModifiers.HasFlag(KeyModifiers.Control);
+        bool free = ui.ModellingMode || ui.tool == "Scale" || e.KeyModifiers.HasFlag(KeyModifiers.Control);
         var joint = ui.tool == "Rotate" ? ui.joint : null;
         if (intervalPointer != null)
         {
@@ -563,6 +567,13 @@ internal partial class Viewport
             intervalSnapshot = null;
             ui.TransformInterval(moving,intervalChange,intervalFree);
         }
+        else if (recorded && ui.ModellingMode)
+        {
+            drag = false;
+            FinishModelDrag();
+            e.Pointer.Capture(null);
+            return;
+        }
         else if (recorded)
             foreach (var p in ui.model.Parts.Where(p => p.Tracks.Any(n =>
                 initial.TryGetValue(n,out var v) && n.Position != v ||
@@ -573,7 +584,25 @@ internal partial class Viewport
         hoverBall = hoverCenter && ui.tool == "Rotate" && gizmo is Point origin && ((Vector)(mouse - origin)).Length <= BallRadius;
         if (changed) ui.Refresh(); else ui.Draw();
     }
-    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) { FinishPreviewMove(false); CancelIntervalDrag(Key.Escape); FinishTrail(false); ui.ReleaseHeld(); pendingSelection = null; right = boxing = drag = false; }
+    void FinishModelDrag()
+    {
+        recorded = false;
+        bool valid = ui.CommitGeometry(ui.model,initial,geometrySnapshot!,ui.CaptureSelection());
+        geometrySnapshot = null;
+        ui.Refresh();
+        if (!valid) ui.ShowInvalidLink();
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        if (recorded && ui.ModellingMode) FinishModelDrag();
+        FinishPreviewMove(false);
+        CancelIntervalDrag(Key.Escape);
+        FinishTrail(false);
+        ui.ReleaseHeld();
+        pendingSelection = null;
+        right = boxing = drag = false;
+    }
     void Place(Element? hit, Point p)
     {
         ui.part = ui.XmlTarget();

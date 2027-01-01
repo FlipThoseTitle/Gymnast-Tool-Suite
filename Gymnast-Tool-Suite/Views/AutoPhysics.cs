@@ -11,7 +11,7 @@ public partial class MainView
     AutoPhysicsPass.Options? previewScope;
     string? autoMessage;
     bool AutoOpen => previewScope != null;
-    bool AutoLayer => part.Anchor == null && part.Nodes.Any();
+    bool AutoLayer => !ModellingMode && part.Anchor == null && part.Nodes.Any();
     internal bool CanSetSupport => AutoLayer && SupportNodes().Any();
     IEnumerable<Element> SupportNodes() => selected.Where(n => n.Type=="Node" && n.F("Fixed")==0 &&
         n.Name is not ("Camera" or "DetectorH" or "DetectorV") && part.Items.Contains(n));

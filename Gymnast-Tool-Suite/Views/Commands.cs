@@ -22,6 +22,10 @@ public partial class MainView
     {
         try
         {
+            if (n == "Modelling Mode") { ToggleModelling(); return; }
+            if (n is "Extrude" or "Make Edge or Triangle" or "Select Linked" or "Deselect") { ModelCommand(n); return; }
+            if (ModellingMode && (MotionOnly(n) || n is "Key" or "Play" or "Prev" or "Next" or "Stretch Interval"
+                or "Copy Pose" or "Paste Pose" or "Mirror Pose" or "Paste Mirrored Pose" or BakeRagdollCommand)) return;
             if (n == "Generate Automatic Muscles…") await OpenMuscleWindow();
             else if (n.StartsWith("Create ", StringComparison.Ordinal) ||
                 n is "Connect All Edges" or "Connect All Muscles" or "Generate Skeleton Muscles") Create(n);

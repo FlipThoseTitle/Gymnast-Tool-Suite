@@ -57,7 +57,7 @@
   </Style>
   <Style Selector="TextBlock.heading"><Setter Property="FontWeight" Value="Normal"/><Setter Property="Margin" Value="6,0"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
  </UserControl.Styles>
- <Grid RowDefinitions="26,32,*,4,148">
+ <Grid Name="WorkspaceGrid" RowDefinitions="26,32,*,4,148">
   <DockPanel Background="#F2F2F2"><Menu Name="Menus" Background="Transparent"/></DockPanel>
   <Border Grid.Row="1" BorderBrush="#A1A1A1" BorderThickness="0,1">
    <Border.Background><LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%"><GradientStop Color="#FFFFFF" Offset="0"/><GradientStop Color="#D8D8D8" Offset="1"/></LinearGradientBrush></Border.Background>
@@ -68,6 +68,8 @@
    <TextBlock Name="ControlHistory" IsVisible="False" IsHitTestVisible="False"
               HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,30,0,0"
               FontSize="13" FontWeight="Bold" LineHeight="19" Foreground="Black" Padding="2,0"/>
+   <TextBlock Name="ModelHint" IsHitTestVisible="False" HorizontalAlignment="Center" VerticalAlignment="Top"
+              Margin="8,8" FontWeight="SemiBold" Foreground="#262626" TextWrapping="Wrap"/>
    <GridSplitter Grid.Column="1" Background="#EDEDED"/>
    <Grid Grid.Column="2" RowDefinitions="23,1.1*,4,23,25,*" Background="#E7E7E7">
     <StackPanel Orientation="Horizontal" Spacing="2" Margin="1,2,0,0">
@@ -153,8 +155,8 @@
     <ScrollViewer Grid.Row="5" BorderBrush="#888888" BorderThickness="1" Name="TreeScroll" Background="White" HorizontalScrollBarVisibility="Disabled"><StackPanel Name="Tree" Margin="1"/></ScrollViewer>
    </Grid>
   </Grid>
-  <GridSplitter Grid.Row="3" Background="#ACACAC"/>
-  <Grid Grid.Row="4" RowDefinitions="30,*" Background="#E8E8E8">
+  <GridSplitter Name="TimelineSplitter" Grid.Row="3" Background="#ACACAC"/>
+  <Grid Name="TimelinePanel" Grid.Row="4" RowDefinitions="30,*" Background="#E8E8E8">
    <StackPanel Name="Transport" Orientation="Horizontal" Spacing="4" Margin="4,0" VerticalAlignment="Center"/>
    <ScrollViewer Name="Roll" Grid.Row="1" HorizontalScrollBarVisibility="Auto" Background="#EEEEEE"/>
    <Button Name="AddLayer" Grid.Row="1" HorizontalAlignment="Left" VerticalAlignment="Top"

@@ -4,6 +4,19 @@ public partial class KeybindsWindow : Window
 {
     static readonly (string Section, string Keys, string Action)[] bindings =
     [
+        ("Modelling", "Tab", "Enter or Leave Modelling Mode"),
+        ("Modelling", "E", "Extrude One Node, Then Click to Place the Endpoint or Esc to Cancel"),
+        ("Modelling", "F", "Make an Edge from Two Nodes or a Triangle from Three"),
+        ("Modelling", "L", "Select Linked Geometry"),
+        ("Modelling", "G / R / S", "Move, Rotate or Scale with the Mouse"),
+        ("Modelling", "X / Y / Z", "Lock a Transform to a World Axis. Press Again to Unlock"),
+        ("Modelling", "Left Click / Enter", "Confirm Transform"),
+        ("Modelling", "Right Click / Esc", "Cancel Transform"),
+        ("Modelling", "1 / 2 / 3 / 0", "Select Nodes / Edges / Figures / All Types"),
+        ("Modelling", "A / Alt + A", "Select All in Filter / Deselect All"),
+        ("Modelling", "Shift + D", "Duplicate Selection"),
+        ("Modelling", "X", "Delete Selected Elements Outside a Transform"),
+        ("Modelling", ".", "Frame All"),
         ("File", "Ctrl + N", "New Scene"),
         ("File", "Ctrl + O", "Open Scene"),
         ("File", "Ctrl + S", "Save"),

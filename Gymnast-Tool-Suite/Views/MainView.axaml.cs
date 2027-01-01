@@ -50,7 +50,7 @@ public partial class MainView : UserControl
     internal bool AutoKey;
     internal void CommitPose(Part source)
     {
-        if (!source.Tracks.Any()) return;
+        if (ModellingMode || !source.Tracks.Any()) return;
         if (AutoKey || source.Keys.ContainsKey(scene.Frame)) source.Key(scene.Frame);
         else if (source.Samples.TryGetValue(scene.Frame,out var sample) && sample.Curve == Interpolation.Fixed)
         {
@@ -173,8 +173,10 @@ public partial class MainView : UserControl
         {
             if (TopLevel.GetTopLevel(this) is Window window)
             {
+                InstallTransformInput(window);
                 window.AddHandler(PointerPressedEvent, (_, e) =>
                 {
+                    if (e.Handled && ModellingMode) return;
                     if (e.Source is Visual source && (Views.IsVisualAncestorOf(source) || TreeScroll.IsVisualAncestorOf(source)
                         || Fields.IsVisualAncestorOf(source) || source == AddModel))
                         timeline.EditingKeys = false;
@@ -207,7 +209,8 @@ public partial class MainView : UserControl
         sampled.Clear();
         renderIndexes.Clear();
         RefreshFollow();
-        bool Active(string n) => n == "Auto Physics" && AutoOpen || n == "Onion Keys" && onionKeysOnly || n == "Follow" && followTarget != null || filter == n || show.Contains(n) || tool == n || skins[onion] == n || layouts[windows / 2] == n || n == "Onion Skin" && onion != 0;
+        ModelStatus();
+        bool Active(string n) => n == "Modelling Mode" && ModellingMode || n == "Auto Physics" && AutoOpen || n == "Onion Keys" && onionKeysOnly || n == "Follow" && followTarget != null || filter == n || show.Contains(n) || tool == n || skins[onion] == n || layouts[windows / 2] == n || n == "Onion Skin" && onion != 0;
         foreach (var (n, b) in buttons) b.Classes.Set("active", Active(n));
         foreach (var (n, b) in checks) b.IsChecked = Active(n);
         timeline.ReleaseGrid(); UpdateRange(); UpdateFrame();
@@ -433,6 +436,7 @@ public partial class MainView : UserControl
 
     void Shortcut(object? sender, KeyEventArgs e)
     {
+        if (TransformKey(e)) return;
         if (cameras.FirstOrDefault(c => c.EditingTrail) is { } editing)
         {
             if (e.Key == Key.Escape) editing.FinishTrail(false);
@@ -463,6 +467,10 @@ public partial class MainView : UserControl
         }
         if (e.Key == Key.Space && spaceDown) { e.Handled = true; return; }
         if (e.Source is Visual source && (source is TextBox || source.FindAncestorOfType<TextBox>() != null)) return;
+        if (ModellingMode && cameras.Any(c => c.BusyEditing)) { e.Handled = true; return; }
+        if (ModelShortcut(e)) return;
+        if (ModellingMode && e.Key is Key.Q or Key.W or Key.E or Key.R) return;
+        if (ModellingMode && e.Key is Key.Left or Key.Right or Key.Space or Key.I) { e.Handled = true; return; }
         if (e.KeyModifiers == KeyModifiers.Shift && e.Key is Key.Left or Key.Right)
         {
             e.Handled = true;

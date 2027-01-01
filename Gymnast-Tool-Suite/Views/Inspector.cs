@@ -202,6 +202,12 @@ public partial class MainView
             SelectionState? beforeSelection = null;
             void Commit(string before, Dictionary<Element,V>? start)
             {
+                if (start != null && ModellingMode)
+                {
+                    bool valid = CommitGeometry(owner,start,before,beforeSelection!);
+                    Dispatcher.UIThread.Post(() => { Refresh(); if (!valid) ShowInvalidLink(); });
+                    return;
+                }
                 if (start != null)
                     foreach (var layer in owner.Parts.Where(p => p.Tracks.Any(n =>
                         start.TryGetValue(n,out var original) && n.Position != original))) CommitPose(layer);
@@ -518,9 +524,9 @@ public partial class MainView
                             {
                                 V shift = default;
                                 shift[coordinate] = f - targets.First(n => n.Type == "CenterOfMass").Position[coordinate];
-                                owner.Transform(targets,p => p + shift,false);
+                                owner.Transform(targets,p => p + shift,ModellingMode);
                             }
-                            else owner.Transform(targets, p => { p[coordinate] = f; return p; }, false);
+                            else owner.Transform(targets, p => { p[coordinate] = f; return p; }, ModellingMode);
                             return;
                         }
                     }
@@ -605,7 +611,7 @@ public partial class MainView
         {
             V translation = default;
             translation[axis] = delta;
-            owner.Transform(targets,p => p + translation,false);
+            owner.Transform(targets,p => p + translation,ModellingMode);
             ConstrainEdit(owner,initial);
             return;
         }

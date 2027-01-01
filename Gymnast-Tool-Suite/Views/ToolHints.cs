@@ -15,10 +15,14 @@ internal static class Hints
         ToolTip.SetTip(control,new ToolHint(title,detail));
     }
 
-    internal static void Tool(Control control, string name)
+    internal static void Tool(Control control, string name, bool modelling = false)
     {
         var (title,detail) = name switch
         {
+            "Modelling Mode" => ("Modelling Mode (Tab)", "Reshape the model and update rest lengths without recording pose keys. Press Tab again to return to animation."),
+            "Extrude" => ("Extrude (E)", "Select one node, then click to place a new node and connecting edge. Esc cancels."),
+            "Make Edge or Triangle" => ("Make Edge or Triangle (F)", "Select two nodes for an edge or three for a triangle."),
+            "Select Linked" => ("Select Linked (L)", "Expand the selection along edges and triangles, including their capsules."),
             "Select" => ("Select (Q)", "Click an object or drag a box around several. Shift-click to add or remove one."),
             "Move" => ("Move (W)", "Drag an arrow to move along one axis. Drag the center to move freely."),
             "Rotate" => ("Rotate (E)", "Drag a ring to turn around one axis. Drag inside the circle to turn freely."),
@@ -74,6 +78,21 @@ internal static class Hints
         };
         int displayIndex = Array.IndexOf(MainView.displayTools,name);
         if (displayIndex >= 0) title += $" (Shift+{displayIndex+1})";
+        if (modelling) title = name switch
+        {
+            "Select" => "Select",
+            "Move" => "Move (G)",
+            "Rotate" => "Rotate (R)",
+            "Scale" => "Scale (S)",
+            "Node" or "Edge" or "Muscle" => title[..title.LastIndexOf('(')].TrimEnd(),
+            "Free Selection" => title + " (0)",
+            "Nodes Only" => title + " (1)",
+            "Edges Only" => title + " (2)",
+            "Figures Only" => title + " (3)",
+            _ => title
+        };
+        if (modelling && name is "Move" or "Rotate" or "Scale")
+            detail += " Press the shortcut to follow the mouse. X, Y or Z locks an axis. Left-click confirms. Right-click or Esc cancels.";
         Set(control,title,detail);
         ToolTip.SetShowOnDisabled(control,true);
     }

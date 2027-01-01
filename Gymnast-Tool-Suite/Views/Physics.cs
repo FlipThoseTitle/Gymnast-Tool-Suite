@@ -213,7 +213,7 @@ public partial class MainView
     readonly Dictionary<Model,BlockContacts> barriers = [];
     internal void ConstrainEdit(Model m, Dictionary<Element,V> initial, Element? pivot = null)
     {
-        if (initial.Any(pair => pair.Key.IsBlock && pair.Key.Position != pair.Value) ||
+        if (ModellingMode || initial.Any(pair => pair.Key.IsBlock && pair.Key.Position != pair.Value) ||
             !initial.Any(pair => !pair.Key.IsBlock && pair.Key.Position != pair.Value))
         {
             ClampEdit(m,initial);

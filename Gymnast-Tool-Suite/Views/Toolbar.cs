@@ -82,6 +82,11 @@ public partial class MainView
                 if (o is not string n) { m.Items.Add(o); continue; }
                 if (n == "-") { m.Items.Add(new Separator()); continue; }
                 var child = new MenuItem { Header = n };
+                if (title == "Edit" && n.EndsWith(" Pose",StringComparison.Ordinal))
+                {
+                    if (n == "Copy Pose" && m.Items.Last() is Separator separator) motionControls.Add(separator);
+                    motionControls.Add(child);
+                }
                 if (title is "Create" or "Mode" or "Window" or "Display")
                     Hints.Tool(child,n);
                 if (title != "Display") child.Icon = MenuIcon(n);
@@ -104,11 +109,15 @@ public partial class MainView
     static Border Divider() => new() { Width = 1, Height = 22, Background = Brush.Parse("#888888"), Margin = new(3, 0) };
     void Toolbar()
     {
-        string[] names = [.. modes.Take(4), "-", .. modes.Skip(4), "-", .. displayTools.Take(2), "Trajectory Edit", .. displayTools.Skip(2), "-", .. layouts, "Show Control", "-", .. skins, "Onion Keys", "-", .. filters, "-", "Follow", "-", "Auto Physics"];
+        string[] names = ["Modelling Mode", "-", .. modes.Take(4), "-", "Extrude", "Make Edge or Triangle", "Select Linked", "-model", .. modes.Skip(4), "-", .. displayTools.Take(2), "Trajectory Edit", .. displayTools.Skip(2), "-", .. layouts, "Show Control", "-motion", .. skins, "Onion Keys", "-", .. filters, "-", "Follow", "-motion", "Auto Physics"];
         const string runner = "M8 3.5A2.6 2.6 0 1 0 13.2 3.5A2.6 2.6 0 1 0 8 3.5Z M9 6L16 5Q18 5 20 10L18 11L16 8L14 8L14 13L20 19Q21 21 18 21L12 15L8 17L8 21H5V16L10 12L9 9L5 12L1 9L2 7L5 9Z";
         string[] icons = [
+        "M4 6L12 2 20 6 12 10Z M4 6V16L12 20 20 16V6M12 10V20",
         "M3 2L8 20 11 13 18 10Z","M11 1V21M1 11H21M7 5L11 1 15 5M7 17L11 21 15 17M5 7L1 11 5 15M17 7L21 11 17 15",
         "M18 7A8 8 0 1 0 19 14M12 7H18V1","M3 12V19H10V12Z M11 11L20 2H13M20 2V9",
+        "M4 18L17 5M4 12V5H11M8 2L11 5 8 8",
+        "M4 17L11 4 18 17Z M4 17H18",
+        "M3 15L11 6 19 15 M2 5V2H6 M16 2H20V5 M2 18V21H6 M16 21H20V18",
         "M5 11A6 6 0 1 0 17 11A6 6 0 1 0 5 11Z",
         "M6 16L16 6","M6 16L16 6","M6 16L16 6",
         "M3 13L15 3 19 19Z","M2 6L11 1 20 6V16L11 21 2 16Z M2 6L11 11 20 6M11 11V21",
@@ -121,7 +130,14 @@ public partial class MainView
         int i = 0;
         foreach (var n in names)
         {
-            if (n == "-") { Tools.Children.Add(Divider()); continue; }
+            if (n.StartsWith('-'))
+            {
+                var divider = Divider();
+                if (n == "-model") modelControls.Add(divider);
+                if (n == "-motion") motionControls.Add(divider);
+                Tools.Children.Add(divider);
+                continue;
+            }
             Canvas icon = new() { Width = 22, Height = 22 };
             var ink = Brush.Parse("#111111");
             if (n == "Capsule tool") icon.Children.Add(new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse("M6 16L16 6"), Stroke = Brushes.Gray, StrokeThickness = 11, StrokeLineCap = PenLineCap.Round });
@@ -155,6 +171,10 @@ public partial class MainView
                 var dot = new Ellipse { Width = 6, Height = 6, Stroke = n == "Trajectory Path" ? blue : ink, StrokeThickness = 1.5, Fill = solid ? ink : Brushes.White, Opacity = opacity };
                 Canvas.SetLeft(dot, x - 3); Canvas.SetTop(dot, y - 3); icon.Children.Add(dot);
             }
+            if (n == "Modelling Mode") { Dot(4,6); Dot(12,10,solid:true); Dot(20,6); }
+            if (n == "Extrude") { Dot(4,18); Dot(17,5,solid:true); }
+            if (n == "Make Edge or Triangle") { Dot(4,17); Dot(11,4); Dot(18,17); }
+            if (n == "Select Linked") { Dot(3,15,solid:true); Dot(11,6,solid:true); Dot(19,15,solid:true); }
             if (n is "Edge" or "Muscle" or "Edges Only") { Dot(4, 18); Dot(18, 4); }
             if (n == "Capsule tool") { Dot(6, 16); Dot(16, 6); }
             if (triangle) { Dot(3, 13); Dot(15, 3); Dot(19, 19); }
@@ -221,7 +241,10 @@ public partial class MainView
                 Tools.Children.Add(group);
             }
             else Tools.Children.Add(b);
+            if (n is "Extrude" or "Make Edge or Triangle" or "Select Linked") modelControls.Add(b);
+            if (MotionOnly(n)) motionControls.Add(Tools.Children[^1]);
             i++;
         }
+        foreach (var control in modelControls) control.IsVisible = false;
     }
 }

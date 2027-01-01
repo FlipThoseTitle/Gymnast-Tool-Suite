@@ -285,7 +285,7 @@ internal partial class Viewport : Surface
             c.DrawLine(new Pen(colors[2], 1), actual, mouse);
             c.DrawEllipse(null, new Pen(colors[2], 1), actual, 10, 10);
         }
-        bool editable = ui.Mode == MainView.PhysicsMode.Off || ui.Mode == MainView.PhysicsMode.Live && ui.tool == "Move";
+        bool editable = !ui.Transforming && (ui.Mode == MainView.PhysicsMode.Off || ui.Mode == MainView.PhysicsMode.Live && ui.tool == "Move");
         bool movingGhost = PreviewGizmo;
         if (movingGhost || editable && (PrimitiveMove || ui.tool is "Move" or "Rotate" or "Scale") && ui.selected.Any(x => x.F("Visible", 1) != 0))
         {
@@ -428,6 +428,7 @@ internal partial class Viewport : Surface
             }
             foreach (var x in ui.chain.TakeLast(ui.tool == "Triangle tool" ? 2 : 1)) c.DrawLine(new Pen(ui.tool == "Muscle" ? Brushes.Red : ink, 1.7), P(x.Position), mouse);
         }
+        DrawTransform(c);
         if (ui.IntervalEditing)
             c.DrawRectangle(null,new Pen(Brush.Parse("#B34936"),2),new Rect(1,1,W-2,H-2));
         if (Show("Trajectory Path")) DrawTrails(c); else if (trailImage != null) ReleaseTrails();
@@ -543,7 +544,7 @@ internal partial class Viewport : Surface
             models = ui.scene.Models.Select(m => (m, ui.RenderIndex(m), ui.Positions(m))).ToArray();
             // Track the displayed pose, including playback subframes and physics.
             // Keep the projection stable while manipulating a point with the mouse.
-            if (!drag && ui.FollowPoints is { } target)
+            if (!drag && !ui.Transforming && ui.FollowPoints is { } target)
             {
                 var pose = models.First(x => x.model == target.owner).positions;
                 center = followOffset + target.points.Aggregate(V.Zero, (sum, p) => sum + pose[p.Name]) / target.points.Length;
