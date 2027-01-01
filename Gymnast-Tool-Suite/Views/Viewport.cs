@@ -52,6 +52,17 @@ internal partial class Viewport : Surface
     IEnumerable<int> GhostFrames(int last)
     {
         int now = ui.scene.Frame;
+        if (ui.onionKeysOnly && ui.onion != 0)
+        {
+            var keys = ui.part.Keys;
+            if (ui.onion == 3)
+                return keys.Keys.Where(f => f != now && f <= last && (ui.interval.Count == 0 || ui.interval.Contains(f)));
+            var (left,right) = ui.part.TweenNeighbors(now);
+            List<int> neighbors = [];
+            if (left >= 0 && keys.Keys[left] <= last) neighbors.Add(keys.Keys[left]);
+            if (ui.onion == 2 && right < keys.Count && keys.Keys[right] <= last) neighbors.Add(keys.Keys[right]);
+            return neighbors;
+        }
         IEnumerable<int> frames = ui.onion switch
         {
             1 => [now - 1],
@@ -92,6 +103,8 @@ internal partial class Viewport : Surface
             pts.Add(cube.Position + Blocks.Size(cube)/2);
             pts.Add(cube.Position - Blocks.Size(cube)/2);
         }
+        if (ui.PreviewOffset != default && ui.DisplayPreview(ui.scene.Frame) is {} preview)
+            pts.AddRange(ui.part.Nodes.Select(n=>preview[n.Name]));
         FitPoints(pts);
     }
     internal void FitPoints(List<V> pts)
@@ -262,7 +275,7 @@ internal partial class Viewport : Surface
                 for (int j=0;j<4;j++) GroundLine(c,outline,CornerAt(i+j),CornerAt(i+(j+1)%4));
             }
         }
-        if (Show("Trajectory Path")) DrawTrails(c); else if (trailImage != null) ReleaseTrails();
+        DrawAutoPhysics(c);
         if (Show("Angular Momentum")) DrawMomentum(c);
         if (boxing && ((Vector)(mouse - down)).Length > 3)
             c.DrawRectangle(Brush.Parse("#223A7ACF"), new Pen(Brush.Parse("#245798"), 1), Box);
@@ -273,13 +286,14 @@ internal partial class Viewport : Surface
             c.DrawEllipse(null, new Pen(colors[2], 1), actual, 10, 10);
         }
         bool editable = ui.Mode == MainView.PhysicsMode.Off || ui.Mode == MainView.PhysicsMode.Live && ui.tool == "Move";
-        if (editable && (PrimitiveMove || ui.tool is "Move" or "Rotate" or "Scale") && ui.selected.Any(x => x.F("Visible", 1) != 0))
+        bool movingGhost = PreviewGizmo;
+        if (movingGhost || editable && (PrimitiveMove || ui.tool is "Move" or "Rotate" or "Scale") && ui.selected.Any(x => x.F("Visible", 1) != 0))
         {
             var set = ui.model.Vertices(ui.selected);
-            if (set.Count > 0)
+            if (movingGhost || set.Count>0)
             {
                 var basis = GizmoAxes();
-                var pivot = ui.Pivot(set);
+                var pivot = movingGhost ? PreviewPivot() : ui.Pivot(set);
                 if (ui.Mode == MainView.PhysicsMode.Live)
                 {
                     var positions = ui.Positions(ui.model);
@@ -294,7 +308,7 @@ internal partial class Viewport : Surface
                 int axisCount = ui.tool == "Scale" && ui.selected.Count == 1 && ui.selected.First().Type is "Edge" or "Muscle" ? 1 : 3;
                 for (int i = 0; i < axisCount; i++)
                 {
-                    bool lit = (drag ? axis : hover) == basis[i];
+                    bool lit = (drag || MovingPreview ? axis : hover) == basis[i];
                     var color = lit ? gold : colors[i];
                     if (ui.tool == "Rotate")
                     {
@@ -312,7 +326,7 @@ internal partial class Viewport : Surface
                     }
                     var b = P(pivot + basis[i] * 65 / Scale(pivot));
                     if (((Vector)(b - p)).Length < 8) continue;
-                    if (PrimitiveMove || ui.tool == "Move")
+                    if (movingGhost || PrimitiveMove || ui.tool == "Move")
                     {
                         Vector delta = b - p;
                         var dir = delta / delta.Length;
@@ -328,7 +342,7 @@ internal partial class Viewport : Surface
                     }
                     handles.Add((p, b, basis[i]));
                 }
-                if (PrimitiveMove || ui.tool == "Move")
+                if (movingGhost || PrimitiveMove || ui.tool == "Move")
                 {
                     c.DrawEllipse(null, new Pen(ink, 3), p, 7, 7);
                     c.DrawEllipse(null, new Pen((drag && axis == default) || hoverCenter ? gold : Brushes.White, 1.6), p, 7, 7);
@@ -345,7 +359,7 @@ internal partial class Viewport : Surface
                 }
             }
         }
-        if (!Creating && ui.Mode == MainView.PhysicsMode.Off)
+        if (!movingGhost && !Creating && ui.Mode == MainView.PhysicsMode.Off)
             foreach (var margin in MarginHandles())
                 c.DrawEllipse(Brushes.White, new Pen(ink, 1.4), margin.Point, 5, 5);
         if (IsPointerOver && Creating)
@@ -413,6 +427,9 @@ internal partial class Viewport : Surface
             }
             foreach (var x in ui.chain.TakeLast(ui.tool == "Triangle tool" ? 2 : 1)) c.DrawLine(new Pen(ui.tool == "Muscle" ? Brushes.Red : ink, 1.7), P(x.Position), mouse);
         }
+        if (ui.IntervalEditing)
+            c.DrawRectangle(null,new Pen(Brush.Parse("#B34936"),2),new Rect(1,1,W-2,H-2));
+        if (Show("Trajectory Path")) DrawTrails(c); else if (trailImage != null) ReleaseTrails();
         (ortho ? orthoLabel : perspectiveLabel).Draw(c, new Point(13, 10));
         // The square supplies all four arrow bases. Draw each shared edge once.
         double Align(double n) => (Math.Floor(n * displayScale) + .5) / displayScale;
@@ -588,6 +605,14 @@ internal partial class Viewport : Surface
             }
         }
         depth.Solid();
+        // Share the scene depth buffer. Draw the correction first so it wins
+        // exact ties with the original pose without tinting nearer surfaces.
+        if (ui.DisplayPreview(now) is { } preview && ui.PreviewGeometry is { Figures.Count: > 0 } geometry)
+        {
+            depth.PreviewMaterial = true;
+            try { DrawPose(ui.model,ui.RenderIndex(ui.model),preview,false,previewFigures:geometry.Figures); }
+            finally { depth.PreviewMaterial = false; }
+        }
         DrawFigures();
         if (Show("Edges") || Show("Muscles"))
         {
@@ -722,10 +747,12 @@ internal partial class Viewport : Surface
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    void DrawPose(Model m, Dictionary<string, Element> items, Dictionary<string, V> d, bool rigFallback, bool prepare = false)
+    void DrawPose(Model m, Dictionary<string, Element> items, Dictionary<string, V> d, bool rigFallback, bool prepare = false,
+        List<Element>? previewFigures = null)
     {
         bool surface = false;
-        foreach (var e in items.Values)
+        IEnumerable<Element> elements = previewFigures == null ? items.Values : previewFigures;
+        foreach (var e in elements)
         {
             if (e.IsBlock && e.F("Visible",1) != 0)
             {

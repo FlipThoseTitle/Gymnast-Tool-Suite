@@ -12,6 +12,19 @@
    <Setter Property="VerticalContentAlignment" Value="Center"/>
   </Style>
   <Style Selector="Button"><Setter Property="FontSize" Value="11"/><Setter Property="Background" Value="Transparent"/><Setter Property="Padding" Value="5,1"/><Setter Property="CornerRadius" Value="0"/><Setter Property="MinHeight" Value="20"/></Style>
+  <Style Selector="StackPanel#Transport Button.motionTool">
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="BorderBrush" Value="Transparent"/>
+  </Style>
+  <Style Selector="StackPanel#Transport Button.motionTool.active">
+   <Setter Property="Background" Value="#C5D9F5"/>
+   <Setter Property="BorderBrush" Value="#7297C8"/>
+  </Style>
+  <Style Selector="Button.motionTool:disabled /template/ ContentPresenter#PART_ContentPresenter">
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="BorderBrush" Value="Transparent"/>
+   <Setter Property="Opacity" Value="0.5"/>
+  </Style>
   <Style Selector="Button.panelTab">
    <Setter Property="BorderThickness" Value="1,1,1,0"/>
    <Setter Property="Padding" Value="8,0"/>
@@ -22,6 +35,7 @@
   <Style Selector="Button.importAction">
    <Setter Property="HorizontalAlignment" Value="Stretch"/>
    <Setter Property="HorizontalContentAlignment" Value="Left"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/>
    <Setter Property="Height" Value="26"/>
    <Setter Property="Padding" Value="8,0"/>
    <Setter Property="Background" Value="#F2F3F5"/>
@@ -31,6 +45,11 @@
   <Style Selector="Button.importAction:pointerover /template/ ContentPresenter#PART_ContentPresenter">
    <Setter Property="Background" Value="#DDEBFF"/>
    <Setter Property="BorderBrush" Value="#7096C6"/>
+  </Style>
+  <Style Selector="Button.importAction:disabled /template/ ContentPresenter#PART_ContentPresenter">
+   <Setter Property="Background" Value="#F8F9FA"/>
+   <Setter Property="BorderBrush" Value="#D7DCE2"/>
+   <Setter Property="Foreground" Value="#727983"/>
   </Style>
   <Style Selector="TextBlock.heading"><Setter Property="FontWeight" Value="Normal"/><Setter Property="Margin" Value="6,0"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
  </UserControl.Styles>
@@ -50,13 +69,14 @@
     <StackPanel Orientation="Horizontal" Spacing="2" Margin="1,2,0,0">
      <Button Name="AttributeTab" Classes="panelTab" Content="Attributes"/>
      <Button Name="PhysicsTab" Classes="panelTab" Content="Physics"/>
+     <Button Name="TweenTab" Classes="panelTab" Content="Tween"/>
     </StackPanel>
     <ScrollViewer Name="AttributeScroll" Grid.Row="1" Background="White" BorderBrush="#969696" BorderThickness="1"><StackPanel Name="Fields" Margin="1" Spacing="0"/></ScrollViewer>
     <ScrollViewer Name="PhysicsScroll" Grid.Row="1" Background="White" BorderBrush="#969696" BorderThickness="1" IsVisible="False">
      <StackPanel Margin="8,6" Spacing="5">
       <TextBlock Text="Simulation" FontWeight="SemiBold" Foreground="#254775"/>
-      <Button Name="LiveButton" Classes="importAction" VerticalContentAlignment="Center" Content="Enable Real-Time Physics"/>
-      <Button Name="BakeButton" Classes="importAction" VerticalContentAlignment="Center" Content="Enable Calculated Physics"/>
+      <Button Name="LiveButton" Classes="importAction" Content="Enable Real-Time Physics"/>
+      <Button Name="BakeButton" Classes="importAction" Content="Enable Calculated Physics"/>
       <TextBlock Name="PhysicsStatus" Text="Calculating motion…" IsVisible="False" Foreground="#465970"/>
       <Grid ColumnDefinitions="*,88">
        <TextBlock Text="Gravity (cm/s²)" VerticalAlignment="Center"/>
@@ -66,6 +86,57 @@
       <TextBlock Text="Animation" FontWeight="SemiBold" Foreground="#254775"/>
       <CheckBox Name="SmoothOption" Content="Smooth Interpolation" MinHeight="22"/>
       <CheckBox Name="GroundOption" Content="Ground Collision" MinHeight="22"/>
+      <Border Height="1" Background="#CBD3DF" Margin="0,2"/>
+      <StackPanel Name="AutoSection" Spacing="4">
+       <TextBlock Text="Auto Physics" FontWeight="SemiBold" Foreground="#254775"/>
+       <CheckBox Name="CorrectOption" Content="Physics Corrector" IsChecked="True" MinHeight="21" Margin="0,-3"/>
+       <CheckBox Name="PathOption" Content="Smooth Trajectory" IsChecked="True" MinHeight="21" Margin="0,-3"/>
+       <CheckBox Name="SpinOption" Content="Smooth Rotation" IsChecked="True" MinHeight="21" Margin="0,-3"/>
+       <CheckBox Name="FollowOption" Content="Secondary Motion" MinHeight="21" Margin="0,-3"/>
+       <Grid ColumnDefinitions="Auto,*,40">
+        <TextBlock Text="Strength" VerticalAlignment="Center"/>
+        <Slider Grid.Column="1" Name="AutoStrength" Minimum="0" Maximum="100" Value="100" TickFrequency="1" IsSnapToTickEnabled="True" Height="24" Margin="6,0" AutomationProperties.Name="Auto Physics Strength"/>
+        <TextBlock Grid.Column="2" Name="StrengthLabel" Text="100%" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+       </Grid>
+       <TextBlock Name="AutoStatus" Foreground="#465970" TextWrapping="Wrap"/>
+       <Button Name="PreviewAuto" Content="Preview Auto Physics" Classes="importAction"/>
+       <Grid Name="PreviewPlacement" ColumnDefinitions="*,*" ColumnSpacing="4" IsVisible="False">
+        <Button Name="SeparatePreview" Content="Side by Side" Classes="importAction"/>
+        <Button Grid.Column="1" Name="ResetPreview" Content="Reset Offset" Classes="importAction"/>
+       </Grid>
+       <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
+        <Button Name="ApplyAuto" Content="Apply" Classes="importAction" IsEnabled="False"/>
+        <Button Grid.Column="1" Name="CancelAuto" Content="Cancel" Classes="importAction" IsEnabled="False"/>
+       </Grid>
+      </StackPanel>
+     </StackPanel>
+    </ScrollViewer>
+    <ScrollViewer Name="TweenScroll" Grid.Row="1" Background="White" BorderBrush="#969696" BorderThickness="1" IsVisible="False">
+     <StackPanel Margin="8,6" Spacing="4">
+      <Grid ColumnDefinitions="*,44">
+       <ComboBox Name="TweenFilter" SelectedIndex="0" HorizontalAlignment="Stretch" Height="24" MinHeight="0" Padding="6,0" VerticalContentAlignment="Center" AutomationProperties.Name="Tween Method">
+        <ComboBoxItem Content="Previous / Next"/>
+        <ComboBoxItem Content="Interpolation / Average"/>
+        <ComboBoxItem Content="Inertial"/>
+       </ComboBox>
+       <TextBlock Grid.Column="1" Name="TweenPercent" VerticalAlignment="Center" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="#254775" Text="0%"/>
+      </Grid>
+      <Slider SmallChange="1" Name="TweenAmount" Minimum="-100" Maximum="100" Value="0" TickFrequency="1" IsSnapToTickEnabled="True" Margin="0,-11" AutomationProperties.Name="Tween Amount"/>
+      <StackPanel Orientation="Horizontal" Spacing="16">
+       <CheckBox Name="TweenRelative" Content="Relative" Margin="0,-4"/>
+       <CheckBox Name="TweenKeysOnly" Content="Keyframes Only" Margin="0,-4"/>
+      </StackPanel>
+      <Button Name="TweenApply" Classes="importAction" Content="Set Tween Key"/>
+      <Button Name="TweenCancel" Classes="importAction" Content="Cancel Preview"/>
+      <Border Height="1" Background="#CBD3DF" Margin="0,2"/>
+      <TextBlock Text="Pose" FontWeight="SemiBold" Foreground="#254775"/>
+      <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="4" RowSpacing="4">
+       <Button Grid.Column="1" Name="MirrorAction" Classes="importAction" Content="Mirror Pose"/>
+       <Button Name="CopyPoseAction" Classes="importAction" Content="Copy Pose"/>
+       <Button Grid.Row="1" Name="PastePoseAction" Classes="importAction" Content="Paste Pose"/>
+       <Button Grid.Row="1" Grid.Column="1" Name="PasteMirrorAction" Classes="importAction" Content="Paste Mirrored Pose"/>
+      </Grid>
+      <TextBlock Name="TweenInfo" IsVisible="False" TextWrapping="Wrap" Foreground="#465970"/>
      </StackPanel>
     </ScrollViewer>
     <GridSplitter Grid.Row="2" Background="#EDEDED"/>

@@ -145,6 +145,8 @@ public partial class MainView
             target.Anchor = null; target.Offsets.Clear();
             if (action == AnimationAction.Replace) target.Ragdoll.Clear();
             else if (shift) target.Ragdoll = target.Ragdoll.Select(f => f < start ? f : f + clipLength).ToHashSet();
+            if (action == AnimationAction.Replace) target.Fulcrums.Clear();
+            else if (shift) target.Fulcrums = target.Fulcrums.ToDictionary(p => p.Key < start ? p.Key : p.Key + clipLength,p => p.Value);
             target.Keys = source.Keys; target.Samples = source.Samples; target.Layer = true;
         }
         interval.Clear();

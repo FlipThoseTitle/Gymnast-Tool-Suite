@@ -7,6 +7,8 @@ public partial class Part
     // Imported coordinates are authoritative even for a step with root motion,
     // a mixed interval, or a clip with no surrounding keys.
     public SortedList<int, Pose> Samples { get; set; } = [];
+    [JsonIgnore] internal int FirstFrame => Math.Min(Keys.Count == 0 ? int.MaxValue : Keys.Keys[0],
+        Samples.Count == 0 ? int.MaxValue : Samples.Keys[0]);
     [JsonIgnore] public int LastFrame => Math.Max(Keys.Count == 0 ? -1 : Keys.Keys[^1],
         Samples.Count == 0 ? -1 : Samples.Keys[^1]);
     [JsonIgnore] internal IEnumerable<Pose> AllPoses => Keys.Values.Concat(Samples.Values);
@@ -84,11 +86,33 @@ public partial class Part
         }
     }
 
+    // An interval edit protects the original motion just beyond its bounds.
+    // Only generated guards expire when a control key is deliberately edited.
+    // Authored Fixed samples and imported coordinates always survive.
+    internal void ReleaseCurveGuards(int frame)
+    {
+        if (Samples.Count == 0 || Keys.Count == 0) return;
+        int i = LeftIndex(frame);
+        if (i < 0) return;
+        int start = Math.Max(0,i-(Keys.Keys[i] == frame ? 2 : 1));
+        int end = Math.Min(Keys.Count-1,i+2);
+        for (int j = start;j < end;j++)
+        {
+            if ((Keys.Keys[j+1] < frame || Keys.Keys[j] > frame) &&
+                Keys.Values[j].Curve != Interpolation.Bezier) continue;
+            for (int f=Keys.Keys[j+1]-1;f>Keys.Keys[j];f--)
+                if (Samples.TryGetValue(f,out var sample) && sample.CurveGuard) Samples.Remove(f);
+        }
+    }
+
     internal void PutKey(int frame, Pose pose)
     {
         var old = Stored(frame);
+        ReleaseCurveGuards(frame);
         Samples.Remove(frame);
         Keys[frame] = pose;
+        int index = Keys.IndexOfKey(frame);
+        if (index > 0) Keys.Values[index-1].RecoveredCurve = false;
         if (old != null) UpdateSamples(frame,old,pose);
     }
 
@@ -112,7 +136,12 @@ public partial class Part
         }
         if (remove.Count > 0) Samples = new SortedList<int,Pose>(Samples.Where(x => !remove.Contains(x.Key)).ToDictionary());
         foreach (var (f,pose) in frozen) Samples[f] = pose;
-        foreach (int i in spans) Keys.Values[i].Curve = curve;
+        foreach (int i in spans)
+        {
+            var key = Keys.Values[i];
+            key.Curve = curve;
+            key.RecoveredCurve = false;
+        }
     }
 
     internal void ShiftSamples(int start, int delta)

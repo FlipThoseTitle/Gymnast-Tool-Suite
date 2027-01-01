@@ -126,8 +126,21 @@ public class Element
     }
 }
 public enum Interpolation { Step, Linear, Bezier, Fixed }
+
+internal static class InterpolationExtensions
+{
+    internal static string Label(this Interpolation curve) => curve switch
+    {
+        Interpolation.Bezier => "Bézier",
+        _ => curve.ToString()
+    };
+}
 public class Pose
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RecoveredCurve { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CurveGuard { get; set; }
     public Interpolation Curve { get; set; }
     public byte Flag { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -149,6 +162,23 @@ public partial class Part
     public Dictionary<string, V> Offsets { get; set; } = [];
     public bool Layer { get; set; }
     public SortedList<int, Pose> Keys { get; set; } = [];
+    // Frame-local overrides: true plants a node, false releases an automatic contact.
+    public Dictionary<int,Dictionary<string,bool>> Fulcrums { get; set; } = [];
+    public bool AutoFulcrums { get; set; }
+    public bool RigDefaultsChecked { get; set; }
+    internal void CheckRigDefaults()
+    {
+        if (RigDefaultsChecked) return;
+        RigDefaultsChecked = true;
+        var names = Nodes.Select(n => n.Name).ToHashSet();
+        if (!names.IsSupersetOf(["NPivot","NPelvisF","Camera","DetectorH","DetectorV","COM","NHip_1","NHip_2"])) return;
+        foreach (var node in Nodes)
+        {
+            if (node.Name is "Camera" or "DetectorH" or "DetectorV") node.Set("Mass",0);
+            else if (node.Name.Split('_')[0] is "NToe" or "NToeTip" or "NToeS" or "NHeel" or "NAnkle"
+                or "NWrist" or "NKnuckles" or "NKnucklesS" or "NFingertips") node.Set("Collisible",1);
+        }
+    }
     [JsonIgnore] public bool IsPlaceholder => Name == "Untitled.xml" && Items.Count == 0 && !Layer && Keys.Count == 0 && Extra.Count == 0 && Anchor == null;
     [JsonIgnore] public IEnumerable<Element> Nodes => Items.Where(e => e.Point && !e.IsBlock);
     [JsonIgnore] public Element? Primitive => Items.Count == 1 && Items[0].IsBlock ? Items[0] : null;
@@ -220,7 +250,7 @@ public partial class Part
 
     public void Sample(int frame, Dictionary<string, V> output) => Sample(frame,output,null);
 
-    internal void Sample(int frame, Dictionary<string, V> output, RagdollPose? recovery)
+    internal void Sample(int frame, Dictionary<string, V> output, RagdollPose? recovery,float blend = 0)
     {
         if (Samples.Count != 0)
         {
@@ -234,7 +264,7 @@ public partial class Part
             }
         }
         if (Keys.Count == 0) return;
-        if (!Keys.TryGetValue(frame, out var left))
+        if (!Keys.TryGetValue(frame, out var left) || blend > 0)
         {
             int lo = LeftIndex(frame)+1;
             left = Keys.Values[Math.Max(0, lo - 1)];
@@ -254,7 +284,7 @@ public partial class Part
                         p = recovery.Points[name];
                     }
                     float span = Keys.Keys[lo] - start;
-                    float amount = (frame - start) / span;
+                    float amount = (frame - start + blend) / span;
                     V q = right.Points.GetValueOrDefault(name, p);
                     if (left.Curve == Interpolation.Linear) { output[name] = V.Lerp(p, q, amount); continue; }
                     // Cubic Bezier with zero endpoint speed at isolated spans
@@ -279,8 +309,17 @@ public partial class Part
                     V pa = V.Lerp(p,a,amount), ab = V.Lerp(a,b,amount), bq = V.Lerp(b,q,amount);
                     output[name] = V.Lerp(V.Lerp(pa,ab,amount),V.Lerp(ab,bq,amount),amount);
                 }
-                if (left.Curve == Interpolation.Bezier && recovery == null)
-                    PreserveLengths(left,right,output);
+                if (recovery == null)
+                {
+                    if (left.RecoveredCurve) PreserveLengths(left,right,output);
+                    else
+                    {
+                        int start = Keys.Keys[lo-1];
+                        float t = (frame-start+blend)/(Keys.Keys[lo]-start);
+                        if (left.Curve == Interpolation.Bezier) t = t*t*(3-2*t);
+                        RotatePose(left,right,t,output);
+                    }
+                }
                 return;
             }
         }
@@ -326,7 +365,7 @@ public class Model
         }
         var map = changes.ToDictionary(pair => pair.Key.Name, pair => pair.Value);
         // Move keys simultaneously so A -> AA and AA -> AAA cannot overwrite each other.
-        void RemapPoints(Dictionary<string, V> points)
+        void RemapPoints<T>(Dictionary<string, T> points)
         {
             var moved = points.Where(pair => map.ContainsKey(pair.Key)).ToArray();
             foreach (var pair in moved) points.Remove(pair.Key);
@@ -337,6 +376,7 @@ public class Model
         {
             if (p.Anchor != null && map.TryGetValue(p.Anchor, out var anchor)) p.Anchor = anchor;
             RemapPoints(p.Offsets);
+            foreach (var contacts in p.Fulcrums.Values) RemapPoints(contacts);
             foreach (var pose in p.AllPoses) RemapPoints(pose.Points);
         }
         foreach (var x in Items) x.Remap(map);
@@ -351,12 +391,17 @@ public class Model
             foreach (var node in part.Items)
                 if (node.Point) d.Add(node.Name, node.Position);
         if (frame >= 0) foreach (var p in Parts) p.Sample(frame, d, recovery);
+        FollowAttachments(d);
+        return d;
+    }
+
+    internal void FollowAttachments(Dictionary<string,V> d)
+    {
         foreach (var p in Parts) if (p.Anchor != null && d.TryGetValue(p.Anchor, out var anchor))
         {
             foreach (var (key, offset) in p.Offsets) if (d.ContainsKey(key)) d[key] = anchor + offset;
         }
         if (Items.Any(n => n.Type == "MacroNode")) FollowChildren(d);
-        return d;
     }
 
     // Resolve across XML layers after sampling, independent of import order.
@@ -437,7 +482,7 @@ public class Model
         return result;
     }
 
-    public void Transform(HashSet<Element> chosen, Func<V, V> transform, bool free, Element? pivot = null)
+    public void Transform(HashSet<Element> chosen, Func<V, V> transform, bool free, Element? pivot = null, bool bindMacros = true)
     {
         var idx = Index();
         var edges = Items.Where(e => e.Type == "Edge" && idx.ContainsKey(e["End1"]) && idx.ContainsKey(e["End2"]))
@@ -491,7 +536,7 @@ public class Model
         if (pos.Keys.Any(n => n.Type == "MacroNode"))
         {
             var points = pos.ToDictionary(pair => pair.Key.Name, pair => pair.Value);
-            FollowChildren(points, wholeBody ? null : moving);
+            FollowChildren(points, wholeBody || !bindMacros ? null : moving);
             foreach (var node in pos.Keys.Where(n => n.Type == "MacroNode")) pos[node] = points[node.Name];
         }
         foreach (var (e, p) in pos) if (e.Position != p) e.Position = p;
@@ -517,6 +562,7 @@ public class SceneData
         foreach (var m in s.Models)
         {
             foreach (var item in m.Items) item.NormalizeAttributes();
+            foreach (var layer in m.Parts) layer.CheckRigDefaults();
             // Older scenes stored primitives inside the active XML.
             foreach (var source in m.Parts.ToArray())
                 foreach (var block in source.Items.Where(e => e.IsBlock).ToArray())

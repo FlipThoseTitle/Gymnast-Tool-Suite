@@ -18,19 +18,23 @@ public partial class MainView
 
     void InitializePhysics()
     {
-        void Tab(bool physics)
+        void Tab(Button active)
         {
-            AttributeScroll.IsVisible = !physics;
-            PhysicsScroll.IsVisible = physics;
-            var outline = Brush.Parse("#999999");
-            AttributeTab.BorderBrush = physics ? Brushes.Transparent : outline;
-            PhysicsTab.BorderBrush = physics ? outline : Brushes.Transparent;
-            AttributeTab.Background = physics ? Brushes.Transparent : Brushes.White;
-            PhysicsTab.Background = physics ? Brushes.White : Brushes.Transparent;
+            AttributeScroll.IsVisible = active == AttributeTab;
+            PhysicsScroll.IsVisible = active == PhysicsTab;
+            TweenScroll.IsVisible = active == TweenTab;
+            foreach (var tab in new[] { AttributeTab, PhysicsTab, TweenTab })
+            {
+                tab.BorderBrush = tab == active ? Brush.Parse("#999999") : Brushes.Transparent;
+                tab.Background = tab == active ? Brushes.White : Brushes.Transparent;
+            }
+            ResetTween();
         }
-        Tab(false);
-        AttributeTab.Click += (_,_) => Tab(false);
-        PhysicsTab.Click += (_,_) => Tab(true);
+        InitializeTween();
+        Tab(AttributeTab);
+        AttributeTab.Click += (_,_) => Tab(AttributeTab);
+        PhysicsTab.Click += (_,_) => Tab(PhysicsTab);
+        TweenTab.Click += (_,_) => Tab(TweenTab);
         LiveButton.Click += (_,_) => SetMode(Mode == PhysicsMode.Live ? PhysicsMode.Off : PhysicsMode.Live);
         BakeButton.Click += (_,_) => SetMode(Mode == PhysicsMode.Precomputed ? PhysicsMode.Off : PhysicsMode.Precomputed);
         GravityField.KeyDown += (_,e) =>
@@ -86,6 +90,7 @@ public partial class MainView
 
     void ResetPhysics()
     {
+        InvalidateAuto();
         baking?.Cancel(); baking = null;
         liveMotion.Clear(); contactCache.Clear(); barriers.Clear(); simulations.Clear(); primitiveOwners.Clear(); predictions.Clear();
         if (scene.Models.Any(m => m.Items.Any(e => e.IsBlock)))
@@ -135,7 +140,7 @@ public partial class MainView
     {
         const double tick = 1000d / Simulation.TickRate;
         int steps = Math.Clamp((int)Math.Floor((now-lastPhysics)/tick + 1e-9),0,6);
-        long playbackTick = Playing ? (long)Math.Floor((now-started)/tick+1e-9) : 0;
+        long playbackTick = Playing ? (long)Math.Floor((now-started)*playbackSpeed/tick+1e-9) : 0;
         if (Playing) steps=(int)Math.Clamp(playbackTick-lastPlaybackTick,0,6);
         if (steps == 0) return;
         lastPlaybackTick=playbackTick;
@@ -216,13 +221,13 @@ public partial class MainView
         }
         var pose = m.Positions();
         var before = initial.ToDictionary(pair => pair.Key.Name,pair => pair.Value);
-        SolvePose(m,pose,before,pivot);
+        SolvePose(m,pose,before,pivot,editing:true);
         foreach (var node in initial.Keys)
             if (node.Position != pose[node.Name]) node.Position = pose[node.Name];
     }
 
-    void SolvePose(Model m, Dictionary<string,V> pose, Dictionary<string,V>? before, Element? pivot = null) =>
-        PoseConstraints.Solve(m,pose,before,scene.Ground ? Contacts(m) : null,barriers.GetValueOrDefault(m),pivot);
+    void SolvePose(Model m, Dictionary<string,V> pose, Dictionary<string,V>? before, Element? pivot = null, bool editing = false) =>
+        PoseConstraints.Solve(m,pose,before,scene.Ground ? Contacts(m) : null,barriers.GetValueOrDefault(m),pivot,editing);
 
     internal void ClampEdit(Model m, Dictionary<Element,V>? initial = null, Element? edited = null)
     {
@@ -292,6 +297,8 @@ public partial class MainView
 
     internal Dictionary<string,V> DisplayPose(Model m)
     {
+        if (tweenPreview != null && m == model) return tweenPreview;
+        if (trailPose != null && m == TrailModel) return trailPose;
         if (MusclePreviewOpen) return m.Positions();
         if (simulations.TryGetValue(m,out var sim) && sim.Display.Count != 0) return sim.Display;
         var pose = sampled.TryGetValue(m,out var values) ? values : m.Positions();

@@ -40,6 +40,7 @@ public partial class MainView : UserControl
     internal List<Element> chain = [];
     internal string tool = "Select";
     internal int onion;
+    internal bool onionKeysOnly;
     internal SunDirection sun;
     internal HashSet<string> show = ["Nodes", "Edges", "Origin Axis", "Center of Mass", "Triangle", "Capsule", "Grid", "Shadow"];
     internal HashSet<int> interval = [];
@@ -115,13 +116,15 @@ public partial class MainView : UserControl
             Hints.Set(button,hint,actionHint);
             return button;
         }
-        Hints.Set(play,"Play or Pause (Space)","Start or pause the animation at the current frame.");
+        InitializePlaybackSpeed();
         play.Content = playIcon;
         var repeat = TransportIcon("M1 8V6Q1 3 4 3H11V0L16 4L11 8V5H4Q3 5 3 6V8Z M15 8V10Q15 13 12 13H5V16L0 12L5 8V11H12Q13 11 13 10V8Z");
-        var loop = new Button { Content = repeat };
+        repeat.Width = repeat.Height = 16;
+        var loop = new Button { Content = repeat, Padding = new(0) };
+        loop.Classes.Add("motionTool");
         void UpdateLoop()
         {
-            loop.Background = looping ? Brush.Parse("#C5D9F5") : Brushes.Transparent;
+            loop.Classes.Set("active",looping);
             repeat.Fill = looping ? Brush.Parse("#145799") : Brushes.Black;
             Hints.Set(loop,looping ? "Looping Is On" : "Looping Is Off",
                 looping ? "Click to stop playback at the last frame." : "Click to restart automatically after the last frame.");
@@ -153,15 +156,17 @@ public partial class MainView : UserControl
         Hints.Set(endLabel,"Last Frame","Drag left or right to change where playback ends.");
         Hints.Set(end,"Last Frame","Enter where playback should stop. It can’t end before the last recorded pose.");
         InitializeIntervalControls();
+        InitializeMotionTools();
+        InitializeAutoPhysics();
         Transport.Children.AddRange([
-            Icon("M0 0H2V10H0Z M3 5L11 0V10Z", "Previous Frame (Left Arrow)", () => Run("Prev")),
+            Icon("M0 0H2V10H0Z M3 5L11 0V10Z", "Previous Frame (Left Arrow)", () => Run("Prev"), actionHint: "Press Shift + Left Arrow to jump to the previous keyframe."),
             play,
-            Icon("M0 0L8 5L0 10Z M9 0H11V10H9Z", "Next Frame (Right Arrow)", () => Run("Next")),
-            loop, Divider(), endLabel, end, Divider(),
+            Icon("M0 0L8 5L0 10Z M9 0H11V10H9Z", "Next Frame (Right Arrow)", () => Run("Next"), actionHint: "Press Shift + Right Arrow to jump to the next keyframe."),
+            speedLabel, loop, Divider(), endLabel, end, Divider(),
             Icon("M6 6A4.5 4.5 0 1 1 9 9L7 11H5V13H3V15H0V12Z M9 5A1.5 1.5 0 1 0 12 5A1.5 1.5 0 1 0 9 5Z",
                  "Set or Remove Keyframes (I)", () => Run("Key"), Brush.Parse("#007FC6"),
                  "Add missing keys on the selected frames or the current frame. If every target frame already has a key, this removes those keys."), auto,
-            ragdollButton, interpolationField, Divider(),
+            ragdollButton, interpolationField, Divider(), intervalButton, stretchButton, Divider(), supportButton, detectButton, Divider(),
             Icon("M0 0H5V2H2V5H0Z M14 0H9V2H12V5H14Z M0 14H5V12H2V9H0Z M14 14H9V12H12V9H14Z", "Frame All (G)", Fit, actionHint: "Zoom to fit the whole scene in view."),
             Divider(), range]);
         AttachedToVisualTree += (_, _) =>
@@ -196,10 +201,13 @@ public partial class MainView : UserControl
     internal long Revision { get; private set; }
     internal void Draw()
     {
+        SyncMotionTools();
+        SyncAutoPhysics();
+        ResetTween();
         sampled.Clear();
         renderIndexes.Clear();
         RefreshFollow();
-        bool Active(string n) => n == "Follow" && followTarget != null || filter == n || show.Contains(n) || tool == n || skins[onion] == n || layouts[windows / 2] == n || n == "Onion Skin" && onion != 0;
+        bool Active(string n) => n == "Auto Physics" && AutoOpen || n == "Onion Keys" && onionKeysOnly || n == "Follow" && followTarget != null || filter == n || show.Contains(n) || tool == n || skins[onion] == n || layouts[windows / 2] == n || n == "Onion Skin" && onion != 0;
         foreach (var (n, b) in buttons) b.Classes.Set("active", Active(n));
         foreach (var (n, b) in checks) b.IsChecked = Active(n);
         timeline.ReleaseGrid(); UpdateRange(); UpdateFrame();
@@ -213,6 +221,8 @@ public partial class MainView : UserControl
     internal void UpdateRange()
     {
         SyncIntervalControls();
+        if (StaleAuto) SyncAutoPhysics();
+        SyncMotionTools();
         range.Text = interval.Count == 0 ? "" : interval.Max() - interval.Min() + 1 == interval.Count ? $"Range  {interval.Min()}–{interval.Max()}  ({interval.Count})" : $"{interval.Count} frames selected";
     }
     internal void Refresh() => RefreshPanels(true);
@@ -258,6 +268,7 @@ public partial class MainView : UserControl
 
     async Task KeyPose(bool bakeRagdoll = false)
     {
+        if (!bakeRagdoll && PreviewingTween) { ApplyTween(); return; }
         if (bakeRagdoll ? !CanBakeRagdoll : !part.Tracks.Any()) return;
         Stop();
         int[] frames = interval.Count == 0 ? [scene.Frame] : interval.Order().ToArray();
@@ -336,8 +347,8 @@ public partial class MainView : UserControl
         var keys = frames.Where(part.Keys.ContainsKey).OrderDescending().ToArray();
         if (keys.Length == 0 && (!clearSamples || part.Samples.Count == 0)) return;
         Record();
-        if (clearSamples) part.Samples.Clear();
-        foreach (int i in keys) part.Keys.Remove(i);
+        if (clearSamples) { part.Samples.Clear(); part.Fulcrums.Clear(); }
+        foreach (int i in keys) { part.ReleaseCurveGuards(i); part.Keys.Remove(i); }
         if (part.LastFrame < 0) part.PhysicsStart = null;
         Seek(scene.Frame);
         Refresh();
@@ -356,6 +367,7 @@ public partial class MainView : UserControl
         scrubTarget = null;
         scene.Frame = Math.Clamp(n, 0, scene.End);
         if (interval.Count == 0) SyncIntervalControls();
+        SyncSupportButtons();
         foreach (var m in scene.Models)
         {
             if (!sampled.TryGetValue(m, out var buffer)) sampled[m] = buffer = new();
@@ -371,6 +383,7 @@ public partial class MainView : UserControl
                 foreach (var point in m.Items.Where(e => e.Point && e.Position != buffer[e.Name])) point.Position = buffer[point.Name];
             }
         }
+        ResetTween();
         if (Playing) timeline.Follow();
         foreach (var (key, editor) in coordinates)
             if (!editor.IsFocused) editor.Text = CommonValue(selected,key) ?? "";
@@ -418,6 +431,21 @@ public partial class MainView : UserControl
 
     void Shortcut(object? sender, KeyEventArgs e)
     {
+        if (cameras.FirstOrDefault(c => c.EditingTrail) is { } editing)
+        {
+            if (e.Key == Key.Escape) editing.FinishTrail(false);
+            e.Handled = true;
+            return;
+        }
+        if (cameras.FirstOrDefault(c => c.MovingPreview) is {} movingPreview)
+        {
+            if (e.Key == Key.Escape) movingPreview.FinishPreviewMove(false);
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.Escape && AutoOpen) { CloseAuto(); e.Handled = true; return; }
+        if (e.Key == Key.Escape && PreviewingTween) { CancelTween(); e.Handled = true; return; }
+        if (cameras.Any(c => c.CancelIntervalDrag(e.Key)) || timeline.CancelStretch(e.Key)) { e.Handled = true; return; }
         if (pivotChoice != null)
         {
             e.Handled = true;
@@ -425,8 +453,28 @@ public partial class MainView : UserControl
             else if (e.Key == Key.Enter) pivotChoice.TrySetResult((true, null));
             return;
         }
+        if (TweenAmount.IsKeyboardFocusWithin && e.Key is Key.Left or Key.Right && e.KeyModifiers == KeyModifiers.None)
+        {
+            TweenAmount.Value = Math.Clamp(TweenAmount.Value + (e.Key == Key.Left ? -1 : 1),-100,100);
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Space && spaceDown) { e.Handled = true; return; }
         if (e.Source is Visual source && (source is TextBox || source.FindAncestorOfType<TextBox>() != null)) return;
+        if (e.KeyModifiers == KeyModifiers.Shift && e.Key is Key.Left or Key.Right)
+        {
+            e.Handled = true;
+            Stop();
+            FinishScrub();
+            var (left,right) = part.TweenNeighbors(scene.Frame);
+            int key = e.Key == Key.Left ? left : right;
+            if (key >= 0 && key < part.Keys.Count)
+            {
+                Seek(part.Keys.Keys[key]);
+                timeline.Follow();
+            }
+            return;
+        }
         if (e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift)
         {
             int index = e.Key switch
@@ -469,6 +517,7 @@ public partial class MainView : UserControl
         {
             Key.S => e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? "Save As…" : "Save",
             Key.O => "Open…",
+            Key.T => "Stretch Interval",
             Key.N => "New Scene",
             Key.Z => e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? "Redo" : "Undo",
             Key.Y => "Redo",

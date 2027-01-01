@@ -26,6 +26,7 @@ public partial class MainView
             else if (n.StartsWith("Create ", StringComparison.Ordinal) ||
                 n is "Connect All Edges" or "Connect All Muscles" or "Generate Skeleton Muscles") Create(n);
             else if (modes.Contains(n)) { tool = n; chain.Clear(); cameras[0].Focus(); }
+            else if (n == "Auto Physics") { OpenAutoPhysics(); return; }
             else if (n == "Follow")
             {
                 if (followTarget != null) followTarget = null;
@@ -39,12 +40,19 @@ public partial class MainView
             else if (filters.Contains(n)) filter = n;
             else if (layouts.Contains(n)) LayoutViews(1 << Array.IndexOf(layouts, n));
             else if (skins.Contains(n)) onion = Array.IndexOf(skins, n);
+            else if (n == "Onion Keys")
+            {
+                onionKeysOnly = !onionKeysOnly;
+                if (onionKeysOnly && onion == 0) onion = 2;
+            }
             else if (n == "Onion Skin") onion = onion == 0 ? 2 : 0;
             else if (toggles.Contains(n))
             {
                 if (n is "Nodes" or "Edges" or "Muscles" or "Triangle" or "Capsule")
                     foreach (var camera in cameras) camera.ResetGhosts();
                 if (!show.Add(n)) show.Remove(n);
+                if (n == "Trajectory Edit" && show.Contains(n)) show.Add("Trajectory Path");
+                if (n == "Trajectory Path" && !show.Contains(n)) show.Remove("Trajectory Edit");
                 if (n == "Show Control")
                 {
                     ControlHistory.IsVisible = show.Contains(n);
@@ -79,6 +87,10 @@ public partial class MainView
                     case "Play": Play(); break;
                     case "Prev": Stop(); Seek(scene.Frame - 1); timeline.Follow(); break;
                     case "Next": Stop(); Seek(scene.Frame + 1); timeline.Follow(); break;
+                    case "Stretch Interval": ToggleStretch(); return;
+                    case "Copy Pose": case "Paste Pose": case "Mirror Pose": case "Paste Mirrored Pose":
+                        PoseCommand(n);
+                        return;
                     case "Undo":
                     case "Redo":
                         NavigateHistory(n == "Undo");
@@ -147,7 +159,7 @@ public partial class MainView
         if (n is "New Scene" or "Open…")
         {
             var data = path == null ? new SceneData() : SceneData.Read(File.ReadAllText(path));
-            file = path; undo.Clear(); redo.Clear(); Restore(data); saved = scene.Save(); Fit();
+            file = path; undo.Clear(); redo.Clear(); SetTrailLock(null,[]); Restore(data); saved = scene.Save(); Fit();
         }
         else if (n is "Model…" or "Add into Model…")
         {

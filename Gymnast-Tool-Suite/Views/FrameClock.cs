@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Avalonia.Controls.Primitives;
 
 namespace Gymnast_Tool_Suite.Views;
 
@@ -44,6 +45,7 @@ public partial class MainView
         DetachedFromVisualTree += (_, _) =>
         {
             attached = false;
+            InvalidateAuto();
             baking?.Cancel(); baking = null;
             Stop();
             timer.Stop();
@@ -63,14 +65,48 @@ public partial class MainView
         Schedule();
     }
 
+    readonly TextBlock speedLabel = new() { VerticalAlignment = VerticalAlignment.Center, Foreground = Brush.Parse("#145799") };
+    double playbackSpeed = 1;
+    double PreviewRate => Math.Min(MaxPreviewFps, scene.Fps * playbackSpeed * (scene.Smooth ? 3 : 1));
+
+    void InitializePlaybackSpeed()
+    {
+        var menu = new ContextMenu();
+        play.ContextMenu = menu;
+        void Choose(double speed)
+        {
+            if (Playing)
+            {
+                // Keep the fractional frame and loop count when changing speed.
+                double now = clock.Elapsed.TotalMilliseconds;
+                started = now - (now - started) * playbackSpeed / speed;
+                nextSample = now;
+                Schedule();
+            }
+            playbackSpeed = speed;
+            speedLabel.IsVisible = speed != 1;
+            speedLabel.Text = $"{speed}\u00d7";
+            foreach (var item in menu.Items.OfType<MenuItem>()) item.IsChecked = Equals(item.Tag,speed);
+            Hints.Set(play,"Play or Pause (Space)",$"Right-click to change playback speed. Previewing at {speed}\u00d7.");
+        }
+        foreach (double speed in new[] { .25, .5, 1, 2 })
+        {
+            var item = new MenuItem { Header = $"{speed}\u00d7", Tag = speed, ToggleType = MenuItemToggleType.CheckBox };
+            item.Click += (_,_) => Choose(speed);
+            menu.Items.Add(item);
+        }
+        Choose(1);
+    }
+
     void StartPlayback()
     {
         Playing = true;
+        ResetTween();
         firstFrame = scene.Frame;
         started = clock.Elapsed.TotalMilliseconds;
         lastPhysics=started;
         lastPlaybackTick=0;
-        nextSample = started + 1000d / Math.Min(MaxPreviewFps, scene.Fps * (scene.Smooth ? 3 : 1));
+        nextSample = started + 1000d / PreviewRate;
         Schedule();
     }
 
@@ -132,16 +168,15 @@ public partial class MainView
 
     void SamplePlayback(double now)
     {
-        // Sample the authored timeline at real time, including files above
-        // 60 fps. Changing the preview rate must never retime the source.
-        double elapsed = now - started;
-        int rate = Math.Min(MaxPreviewFps, scene.Fps * (scene.Smooth ? 3 : 1));
+        // Only the preview clock scales. Scene and export rates stay unchanged.
+        double elapsed = (now - started) * playbackSpeed;
+        double rate = PreviewRate;
         long tick = (long)(elapsed * scene.Fps / 1000);
-        nextSample = started + (Math.Floor(elapsed * rate / 1000) + 1) * 1000 / rate;
+        nextSample = started + (Math.Floor((now - started) * rate / 1000) + 1) * 1000 / rate;
         if (!looping && firstFrame + tick >= scene.End)
         {
             Seek(scene.End,playback:true);
-            if (Mode==PhysicsMode.Live) Simulate(started+(scene.End-firstFrame)*1000d/scene.Fps);
+            if (Mode==PhysicsMode.Live) Simulate(started+(scene.End-firstFrame)*1000d/(scene.Fps*playbackSpeed));
             Stop();
             Inspect();
             return;
@@ -161,6 +196,7 @@ public partial class MainView
             foreach (var layer in m.Parts)
             {
                 if (layer.LastFrame < 0 || layer.HoldPreview(next)) continue;
+                if (layer.SampleCurvePreview(next,blend,current)) continue;
                 foreach (var n in layer.Tracks)
                     current[n.Name] = V.Lerp(current[n.Name],following[n.Name],blend);
             }

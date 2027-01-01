@@ -15,7 +15,7 @@ internal class Surface : Control
         c.DrawGeometry(brush, null, path);
     }
 }
-internal sealed class Timeline(MainView ui) : Surface
+internal sealed partial class Timeline(MainView ui) : Surface
 {
     const int LabelWidth = 178, FrameStart = LabelWidth + 12, RulerHeight = 28, EndSpace = 94, RowHeight = 28, MinCell = 7;
     static readonly IBrush BeyondEnd = Brush.Parse("#D4D4D4");
@@ -40,7 +40,7 @@ internal sealed class Timeline(MainView ui) : Surface
     (Model Model, Part Source)[] layers = [];
     readonly Dictionary<(string text, bool white), TextLayout> labels = [];
     readonly Queue<(string text, bool white)> labelOrder = [];
-    enum ActionMode { None, Scrub, Select, Move }
+    enum ActionMode { None, Scrub, Select, Move, Stretch }
     ActionMode mode;
     int anchor = -1, tip = -1;
     int? rangeStart;
@@ -277,6 +277,9 @@ internal sealed class Timeline(MainView ui) : Surface
                     }
                     for (int i = first; i <= last; i++)
                         if (source.Ragdoll.Contains(i)) Block(Brushes.DarkOrange, Boundary(i), y+RowHeight-5, Cell, 4);
+                    if (active)
+                        for (int i = first; i <= last; i++)
+                            if (ui.SupportColor(i) is { } color) Block(color,Boundary(i),y+4,Cell,3);
                     Block(GridInk, start, y, finish - start, 1);
                     Block(GridInk, start, y + RowHeight, finish - start, 1);
                 }
@@ -293,7 +296,8 @@ internal sealed class Timeline(MainView ui) : Surface
                         var mark = mode != ActionMode.Move ? Selection : blocked ? Brushes.Red : copying ? Brushes.DeepSkyBlue : Brushes.LimeGreen;
                         double y = RulerHeight + row * RowHeight;
                         const double thickness = 3;
-                        for (int i = first; i <= last; i++)
+                        if (ui.Stretching) DrawStretch(c,y);
+                        else for (int i = first; i <= last; i++)
                         {
                             if (!Selected(i)) continue;
                             double x = Boundary(i);
@@ -318,7 +322,7 @@ internal sealed class Timeline(MainView ui) : Surface
     internal bool EditingKeys { get; set; }
     (int Offset, Pose Pose)[] clipboard = [];
 
-    static Pose ClonePose(Pose pose) => new() { Curve = pose.Curve, Rotation = pose.Rotation, Flag = pose.Flag, Points = new(pose.Points) };
+    static Pose ClonePose(Pose pose) => new() { Curve = pose.Curve, CurveGuard = pose.CurveGuard, RecoveredCurve = pose.RecoveredCurve, Rotation = pose.Rotation, Flag = pose.Flag, Points = new(pose.Points) };
 
     internal bool EditKeys(string command)
     {
@@ -338,6 +342,7 @@ internal sealed class Timeline(MainView ui) : Surface
             var copies = frames.Select(i => (Offset: i - frames[0], Pose: ClonePose(keys[i]))).ToArray();
             if (command == "Duplicate") return PlaceKeys(copies, frames[^1] + 1, true);
             clipboard = copies;
+            if (copies.Length == 1) ui.CopyKeyPose(copies[0].Item2);
         }
         if (command is "Cut" or "Delete") ui.DeleteKeys(frames);
         return true;
@@ -357,6 +362,7 @@ internal sealed class Timeline(MainView ui) : Surface
         {
             var shifted = new SortedList<int, Pose>(keys.Count + copies.Length);
             foreach (var (frame, pose) in keys) shifted.Add(frame < start ? frame : frame + span, pose);
+            ui.part.Fulcrums = ui.part.Fulcrums.ToDictionary(p => p.Key < start ? p.Key : p.Key + span,p => p.Value);
             ui.part.Ragdoll = ui.part.Ragdoll.Select(f => f < start ? f : f + span).ToHashSet();
             ui.part.Keys = keys = shifted;
             ui.part.ShiftSamples(start,span);
@@ -409,11 +415,17 @@ internal sealed class Timeline(MainView ui) : Surface
                 foreach (var curve in Enum.GetValues<Interpolation>())
                 {
                     var choice = new MenuItem { Header = (spans.All(i => source.MatchesCurve(i,curve)) ? "✓  " : "    ") +
-                        (curve == Interpolation.Bezier ? "Bézier" : curve.ToString()) };
+                        curve.Label() };
                     choice.Click += (_, _) => ui.SetInterpolation(curve);
                     options.Items.Add(choice);
                 }
                 menu.Items.Add(options);
+            }
+            if (ui.CanSetSupport)
+            {
+                Add("Set Fulcrum Point", () => ui.EditSupport(true));
+                Add("Clear Fulcrum Point", () => ui.EditSupport(false));
+                Add("Reset to Automatic", () => ui.EditSupport(null));
             }
             Add("Set Ragdoll Interval", () => ui.SetRagdoll(true));
             Add("Clear Ragdoll Interval", () => ui.SetRagdoll(false));
@@ -441,6 +453,19 @@ internal sealed class Timeline(MainView ui) : Surface
                 Add("Duplicate Keys", () => EditKeys("Duplicate"));
                 Add("Delete Selected Keys", () => EditKeys("Delete"));
             }
+            int poseFrame = tip;
+            void AtFrame(string action)
+            {
+                if (poseFrame != ui.scene.Frame) ui.Seek(poseFrame);
+                ui.PoseCommand(action);
+            }
+            Add("Mirror Pose", () => AtFrame("Mirror Pose"));
+            Add("Copy Pose", () => AtFrame("Copy Pose"));
+            if (ui.HasPoseCopy)
+            {
+                Add("Paste Pose", () => AtFrame("Paste Pose"));
+                Add("Paste Mirrored Pose", () => AtFrame("Paste Mirrored Pose"));
+            }
             if (clipboard.Length > 0) Add("Paste Keys at Playhead", () => EditKeys("Paste"));
             Add("Clear Selection", () => { ui.interval.Clear(); ui.Draw(); });
         }
@@ -462,6 +487,7 @@ internal sealed class Timeline(MainView ui) : Surface
             if (buttons.IsLeftButtonPressed) { ui.interval.Clear(); ui.Draw(); }
             return;
         }
+        if (!ruler && !label && buttons.IsLeftButtonPressed && BeginStretch(e,row,p)) return;
         // The second press must not toggle a key or undo the first Ctrl click.
         if (!ruler && !label && buttons.IsLeftButtonPressed && !e.KeyModifiers.HasFlag(KeyModifiers.Alt) && e.ClickCount == 2 &&
             ui.part == layers[row].Source && Frame(p) == tip)
@@ -475,8 +501,11 @@ internal sealed class Timeline(MainView ui) : Surface
         tip = anchor = Frame(p);
         if (buttons.IsRightButtonPressed)
         {
-            if (!label && !ui.interval.Contains(tip)) { ui.interval.Clear(); ui.interval.Add(tip); }
-            ui.Draw();
+            if (!ui.PreviewingTween || tip != ui.scene.Frame)
+            {
+                if (!label && !ui.interval.Contains(tip)) { ui.interval.Clear(); ui.interval.Add(tip); }
+                ui.Draw();
+            }
             BuildMenu(label).Open(this);
             return;
         }
@@ -523,7 +552,7 @@ internal sealed class Timeline(MainView ui) : Surface
     {
         delta = Math.Clamp(frame - anchor, -original.Min(), ui.scene.End - original.Max());
         blocked = copying
-            ? original.Any(i => original.Contains(i+delta) || ui.part.Stored(i+delta) != null || ui.part.Ragdoll.Contains(i+delta))
+            ? original.Any(i => original.Contains(i+delta) || ui.part.Stored(i+delta) != null || ui.part.Ragdoll.Contains(i+delta) || ui.part.Fulcrums.ContainsKey(i+delta))
             : original.Any(i => ui.part.Keys.ContainsKey(i + delta) && !original.Contains(i + delta));
         ui.RequestFrame(this);
     }
@@ -540,7 +569,15 @@ internal sealed class Timeline(MainView ui) : Surface
         var keys = ui.part.Keys;
         var moving = original.Select(i => (Frame: i, Pose: keys[i])).ToArray();
         ui.Record();
-        foreach (var key in moving) keys.Remove(key.Frame);
+        var held = moving.Where(k=>ui.part.Fulcrums.ContainsKey(k.Frame))
+            .ToDictionary(k=>k.Frame,k=>ui.part.Fulcrums[k.Frame]);
+        foreach (var f in held.Keys) ui.part.Fulcrums.Remove(f);
+        foreach (var (f,marks) in held)
+        {
+            if (!ui.part.Fulcrums.TryGetValue(f+delta,out var dest)) ui.part.Fulcrums[f+delta]=dest=[];
+            foreach (var (name,hold) in marks) dest[name]=hold;
+        }
+        foreach (var key in moving) { ui.part.ReleaseCurveGuards(key.Frame); keys.Remove(key.Frame); }
         ui.interval.Clear();
         foreach (var key in moving)
         {
@@ -573,10 +610,13 @@ internal sealed class Timeline(MainView ui) : Surface
         var ragdoll = original.Where(source.Ragdoll.Contains).Select(f => f+delta).ToArray();
         if (poses.Count == 0 && ragdoll.Length == 0) return;
         ui.Record();
+        // Insert keys first so they cannot expire guards in the copied span.
+        foreach (var (frame,pose,sample) in poses)
+            if (!sample) source.PutKey(frame,pose);
         foreach (var (frame,pose,sample) in poses)
             if (sample) source.Samples.Add(frame,pose);
-            else source.PutKey(frame,pose);
         source.Ragdoll.UnionWith(ragdoll);
+        foreach (int f in original) if (source.Fulcrums.TryGetValue(f,out var pins)) source.Fulcrums[f+delta] = new(pins);
         ui.interval.Clear();
         foreach (int frame in original) ui.interval.Add(frame+delta);
         rangeStart = anchor+delta;
@@ -613,6 +653,7 @@ internal sealed class Timeline(MainView ui) : Surface
             }
             return;
         }
+        if (mode == ActionMode.Stretch) { PreviewStretch(p); e.Handled = true; return; }
         int n = Frame(p);
         if (mode == ActionMode.Move && !copying && e.KeyModifiers.HasFlag(KeyModifiers.Alt))
         {
@@ -634,12 +675,19 @@ internal sealed class Timeline(MainView ui) : Surface
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         if (mode == ActionMode.None) return;
+        if (mode == ActionMode.Stretch)
+        {
+            if (e.InitialPressMouseButton != MouseButton.Left) return;
+            PreviewStretch(e.GetPosition(this));
+            CommitStretch();
+        }
         if (mode == ActionMode.Move)
         {
             PreviewMove(Frame(e.GetPosition(this)));
             CommitMove();
         }
         if (mode == ActionMode.Scrub) ui.FinishScrub();
+        stretchPointer = null;
         mode = ActionMode.None;
         original.Clear();
         e.Pointer.Capture(null);
@@ -649,6 +697,7 @@ internal sealed class Timeline(MainView ui) : Surface
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         if (mode == ActionMode.Scrub) ui.FinishScrub();
+        stretchPointer = null;
         mode = ActionMode.None;
         original.Clear();
         ui.RequestFrame(this);

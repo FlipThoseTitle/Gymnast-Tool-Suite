@@ -29,6 +29,7 @@ public partial class MainView
     internal void Record()
     {
         Stop();
+        InvalidateAuto();
         PushUndo(scene.Save(), CaptureSelection());
     }
 
@@ -55,6 +56,12 @@ public partial class MainView
                 restored.Models.FirstOrDefault(m => m.Name == target.owner.Name) is { } owner &&
                 owner.Index().TryGetValue(target.item.Name, out var item))
                 followTarget = (owner, item);
+            if (lockedModel != null)
+            {
+                var trailOwner = restored.Models.FirstOrDefault(m => m.Name == lockedModel.Name);
+                var names = lockedNodes.Select(n => n.Name).ToHashSet();
+                SetTrailLock(trailOwner,trailOwner?.Items.Where(n => names.Contains(n.Name)).ToArray() ?? []);
+            }
             Restore(restored);
         }
 

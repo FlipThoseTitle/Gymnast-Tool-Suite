@@ -61,6 +61,7 @@ internal sealed class DepthSurface : IDisposable
         offsetX += w * .5f - x - .5f; offsetY += h * .5f - y - .5f;
         focal = h * 1.45f; distance = focal / scale;
     }
+    internal bool PreviewMaterial { get; set; }
     int maskTint;
     public void BeginBlueOverlay(int opacity)
     {
@@ -86,7 +87,7 @@ internal sealed class DepthSurface : IDisposable
     }
     public void Object(Model m, Element e, bool selected)
     {
-        outline = selected;
+        outline = selected && !PreviewMaterial;
         if (mask || Gpu != null) return;
         id = objects.Count; objects.Add((m, e));
     }
@@ -228,6 +229,14 @@ internal sealed class DepthSurface : IDisposable
     // Side fill separates adjacent upright faces as the camera orbits.
     float Light(V normal, V point)
     {
+        if (PreviewMaterial)
+        {
+            // A soft upper-left key and frontal fill keep the green form
+            // readable in both orthographic and perspective views.
+            float facing = Math.Max(0, -V.Dot(normal,forward));
+            float diffuse = Math.Max(0, V.Dot(normal, .7f*up - .32f*right - .63f*forward));
+            return Math.Min(255f, 85 + 54*facing + 128*diffuse);
+        }
         float vertical = Abs(normal.Y);
         float rolloff = vertical * (.28f + .72f * vertical);
         float band = (normal.Y > 0 ? 64f : 58f) * rolloff;
@@ -239,6 +248,12 @@ internal sealed class DepthSurface : IDisposable
         if (lightOrtho) return Math.Clamp(109f + 1.15f * band + fill - falloff, 96f, 199f);
         return Math.Clamp(75f + band + fill - falloff, 62f, 155f);
     }
+    // The software framebuffer stores BGRA, OpenGL vertex colors store RGBA.
+    static uint Lime(int light, bool gpu)
+    {
+        uint r = (uint)(light * 136 / 255), g = (uint)(light * 207 / 255), b = (uint)(light * 46 / 255);
+        return 0xff000000 | (g << 8) | (gpu ? (b << 16) | r : (r << 16) | b);
+    }
     public void Triangle(V a, V b, V c)
     {
         var normal = V.Cross(b - a, c - a);
@@ -248,7 +263,7 @@ internal sealed class DepthSurface : IDisposable
         // for perspective so a large coplanar quad never shows a diagonal seam.
         var toSurface = parallel ? forward : a - origin + forward * distance;
         if (V.Dot(normal, toSurface) > 0) normal = -normal;
-        if (mask || black) Face(View(a), View(b), View(c), 0, 0, 0);
+        if (mask || black && !PreviewMaterial) Face(View(a), View(b), View(c), 0, 0, 0);
         else Face(View(a), View(b), View(c), Light(normal, a), Light(normal, b), Light(normal, c));
     }
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -256,7 +271,7 @@ internal sealed class DepthSurface : IDisposable
     {
         if (Gpu != null)
         {
-            uint ColorOf(float light) => outline ? 0xff00d0ff : black || mask ? 0xff000000 : 0xff000000 | ((uint)light * 0x010101);
+            uint ColorOf(float light) => PreviewMaterial ? Lime((int)light,true) : outline ? 0xff00d0ff : black || mask ? 0xff000000 : 0xff000000 | ((uint)light * 0x010101);
             Gpu.Face(a, b, c, ColorOf(l0), ColorOf(l1), ColorOf(l2)); return;
         }
         if (parallel || Min(a.Z, Min(b.Z, c.Z)) >= Near)
@@ -296,8 +311,8 @@ internal sealed class DepthSurface : IDisposable
             {
                 if (u < -.00001f || v < -.00001f || u + v > 1.00001f) continue;
                 float z = a.Z + (b.Z - a.Z) * u + (c.Z - a.Z) * v;
-                int value = black || mask ? 0 : (int)(l0 + (l1 - l0) * u + (l2 - l0) * v);
-                Write(y * width + x, z, unchecked((int)0xff000000) | value * 0x010101);
+                int value = mask || black && !PreviewMaterial ? 0 : (int)(l0 + (l1 - l0) * u + (l2 - l0) * v);
+                Write(y * width + x, z, PreviewMaterial ? unchecked((int)Lime(value,false)) : unchecked((int)0xff000000) | value * 0x010101);
             }
         }
     }
@@ -387,7 +402,7 @@ internal sealed class DepthSurface : IDisposable
             {
                 var sample = mesh[j * n + i];
                 current[i] = View(sample.Point);
-                after[i] = mask || black ? 0 : Light(sample.Normal, sample.Point);
+                after[i] = mask || black && !PreviewMaterial ? 0 : Light(sample.Normal, sample.Point);
             }
             if (j > 0) for (int i = 0; i < n; i++)
             {

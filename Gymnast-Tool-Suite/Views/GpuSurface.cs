@@ -199,7 +199,8 @@ internal sealed partial class GpuSurface : IDisposable
             glDisableClientState(0x8076);
         }
         // One stencil reference per ghost. Internal overlaps never accumulate opacity.
-        glStencilFunc(0x0205, reference, 255); glColor4ub(0, 0, 0, (byte)alpha);
+        glStencilFunc(0x0205, reference, 255);
+        glColor4ub(0, 0, 0, (byte)alpha);
     }
     public bool Replay(int frame)
     {

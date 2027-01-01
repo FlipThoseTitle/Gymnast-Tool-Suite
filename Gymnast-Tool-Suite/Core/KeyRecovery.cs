@@ -15,7 +15,7 @@ public partial class Part
         void Insert(int f)
         {
             Samples.Remove(f);
-            Keys.Add(f,new Pose { Points = original[f].Points, Flag = 1, Curve = Interpolation.Bezier });
+            Keys.Add(f,new Pose { Points = original[f].Points, Flag = 1, Curve = Interpolation.Bezier, RecoveredCurve = true });
         }
         if (full)
         {
@@ -37,6 +37,9 @@ public partial class Part
             }
         }
         if (Keys.Count+Samples.Count == original.Length) return;
+        // The tolerance was calibrated against coordinate curves. Keep that fit
+        // until the user replaces a key or explicitly sets the interval curve.
+        foreach (var key in Keys.Values) key.RecoveredCurve = key.Curve == Interpolation.Bezier;
         var tracks = Nodes.Where(n => n.Type == "Node" && n.Name is not ("Camera" or "DetectorH" or "DetectorV")
             && original[0].Points.ContainsKey(n.Name)).Select(n => n.Name).ToArray();
         if (tracks.Length == 0) tracks = original[0].Points.Keys.ToArray();

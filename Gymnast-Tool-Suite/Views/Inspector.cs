@@ -639,6 +639,7 @@ public partial class MainView
         {
             if (p.Anchor != null && gone.Contains(p.Anchor)) { p.Anchor = null; p.Offsets.Clear(); }
             foreach (var name in gone) p.Offsets.Remove(name);
+            foreach (var contacts in p.Fulcrums.Values) foreach (var name in gone) contacts.Remove(name);
             p.Items.RemoveAll(x => gone.Contains(x.Name)); foreach (var key in p.AllPoses) foreach (var name in gone) key.Points.Remove(name);
         }
     }

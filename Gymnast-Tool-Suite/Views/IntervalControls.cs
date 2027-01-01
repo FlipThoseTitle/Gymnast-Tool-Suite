@@ -4,7 +4,7 @@ public partial class MainView
 {
     readonly ComboBox interpolationField = new()
     {
-        Name = "InterpolationField", ItemsSource = new[] { "Step", "Linear", "Bézier", "Fixed" },
+        Name = "InterpolationField", ItemsSource = Enum.GetValues<Interpolation>().Select(curve => curve.Label()).ToArray(),
         Width = 150, Height = 24, MinHeight = 0, Padding = new(6,0),
         VerticalContentAlignment = VerticalAlignment.Center
     };
@@ -24,7 +24,7 @@ public partial class MainView
         ragdollButton.Content = new Avalonia.Controls.Shapes.Path
         {
             Data = Geometry.Parse("M10 2A1.6 1.6 0 1 1 6.8 2A1.6 1.6 0 1 1 10 2 M1 3L4 6L8 5L12 7L15 4 M8 5L7 10L3 12L1 15 M7 10L12 11L14 15"),
-            Stroke = Brush.Parse("#713800"), StrokeThickness = 1.6, Width = 17, Height = 17
+            Stroke = Brush.Parse("#E76B00"), StrokeThickness = 1.6, Width = 17, Height = 17
         };
         ragdollButton.Click += (_,_) => SetRagdoll(!AllRagdoll());
     }
@@ -87,7 +87,7 @@ public partial class MainView
             ragdollButton.IsEnabled = part.Nodes.Any();
             Hints.Set(interpolationField,"Motion between Keyframes",spans.Length == 0
                 ? "Add two keyframes, then click between them to choose how the pose changes."
-                : "Step holds the first pose. Linear moves at a steady speed. Bézier smooths the motion. Fixed lets you edit each frame separately.");
+                : "Linear turns connected nodes at a constant rate. Bézier smooths the motion. Step holds a pose and Fixed lets you edit each frame separately.");
             string where = interval.Count == 0 ? "the current frame" : "the selected frames";
             Hints.Set(ragdollButton,all ? "Clear Ragdoll Motion" : "Set Ragdoll Motion",
                 !ragdollButton.IsEnabled ? "Select a layer with nodes to let physics move the model."

@@ -31,6 +31,7 @@ public static class Formats
                 part.Items.Add(e);
             }
         }
+        part.CheckRigDefaults();
         return part;
     }
     public static void Xml(IEnumerable<Part> parts,string path){
@@ -92,9 +93,10 @@ public static class Formats
             primary.Add(i, pose);
             if (other != null) secondary.Add(i, other);
         }
+        part.Fulcrums.Clear();
         part.Keys = primary; part.Samples.Clear();
         part.Layer = true;
-        if (extra != null) { extra.Keys = secondary; extra.Samples.Clear(); extra.Layer = true; }
+        if (extra != null) { extra.Fulcrums.Clear(); extra.Keys = secondary; extra.Samples.Clear(); extra.Layer = true; }
     }
     public static void Export(Model model, Part part, string path, Action<Dictionary<string,V>>? constrain = null)
     {

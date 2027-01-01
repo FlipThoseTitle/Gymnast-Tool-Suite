@@ -14,7 +14,7 @@ public partial class MainView
     static readonly string[] filters = ["Free Selection", "Nodes Only", "Edges Only", "Figures Only"];
     internal string filter = filters[0];
     internal bool Allows(Element e) => filter == filters[0] || filter == e.Section + " Only" || e.IsBlock && filter == "Figures Only";
-    static readonly string[] toggles = ["Nodes", "Edges", "Muscles", "Triangle", "Capsule", "-", "Center of Mass", "Trajectory Path", "Angular Momentum", "Onion Skin", "Grid", "Origin Axis", "-", "Silhouette Mode", "Shadow", "-", "Show Control"];
+    static readonly string[] toggles = ["Nodes", "Edges", "Muscles", "Triangle", "Capsule", "-", "Center of Mass", "Trajectory Path", "Trajectory Edit", "Angular Momentum", "Onion Skin", "Grid", "Origin Axis", "-", "Silhouette Mode", "Shadow", "-", "Show Control"];
     static Control? MenuIcon(string name)
     {
         string? path = name switch
@@ -91,7 +91,7 @@ public partial class MainView
             return m;
         }
         Menus.Items.Add(Menu("File", "New Scene", "Open…", "-", "Save", "Save As…", "-", Menu("Import", "Model…", "Add into Model…", "Animation…"), Menu("Export", Menu("Model", "XML", "Active XML Only", "OBJ", "FBX"), Menu("Animation", "Bin", "Bytes")), "-", "Quit"));
-        Menus.Items.Add(Menu("Edit", "Undo", "Redo", "-", "Cut", "Copy", "Paste", "Delete", "Duplicate", "Select All", "Toggle Visibility", "-", "Preferences…"));
+        Menus.Items.Add(Menu("Edit", "Undo", "Redo", "-", "Cut", "Copy", "Paste", "Delete", "Duplicate", "Select All", "Toggle Visibility", "-", "Copy Pose", "Paste Pose", "Mirror Pose", "Paste Mirrored Pose", "-", "Preferences…"));
         Menus.Items.Add(Menu("Create", "Create Cube", "Create Trapezoid", "-", "Create Node", "Create MacroNode",
             "Create Center of Mass", "Create Edges", "Create Muscle", "Create Triangle", "Create Capsule", "Create Tetrahedron",
             "-", "Connect All Edges", "Connect All Muscles",
@@ -104,7 +104,8 @@ public partial class MainView
     static Border Divider() => new() { Width = 1, Height = 22, Background = Brush.Parse("#888888"), Margin = new(3, 0) };
     void Toolbar()
     {
-        string[] names = [.. modes.Take(4), "-", .. modes.Skip(4), "-", .. displayTools, "-", .. layouts, "Show Control", "-", .. skins, "-", .. filters, "-", "Follow"];
+        string[] names = [.. modes.Take(4), "-", .. modes.Skip(4), "-", .. displayTools.Take(2), "Trajectory Edit", .. displayTools.Skip(2), "-", .. layouts, "Show Control", "-", .. skins, "Onion Keys", "-", .. filters, "-", "Follow", "-", "Auto Physics"];
+        const string runner = "M8 3.5A2.6 2.6 0 1 0 13.2 3.5A2.6 2.6 0 1 0 8 3.5Z M9 6L16 5Q18 5 20 10L18 11L16 8L14 8L14 13L20 19Q21 21 18 21L12 15L8 17L8 21H5V16L10 12L9 9L5 12L1 9L2 7L5 9Z";
         string[] icons = [
         "M3 2L8 20 11 13 18 10Z","M11 1V21M1 11H21M7 5L11 1 15 5M7 17L11 21 15 17M5 7L1 11 5 15M17 7L21 11 17 15",
         "M18 7A8 8 0 1 0 19 14M12 7H18V1","M3 12V19H10V12Z M11 11L20 2H13M20 2V9",
@@ -112,11 +113,11 @@ public partial class MainView
         "M6 16L16 6","M6 16L16 6","M6 16L16 6",
         "M3 13L15 3 19 19Z","M2 6L11 1 20 6V16L11 21 2 16Z M2 6L11 11 20 6M11 11V21",
         "M2 20L20 2V20Z M13 20V13H20",
-        "M11 4V18M4 11H18","M4 19C4 0 18 0 18 19","M11 1V21 M18 7C23 9 21 15 11 16C1 17 -2 9 7 7M3 5L8 7 5 11","M1 18L6 4H16L21 18Z M11 4V18M4 11H18","",
-        "M8 3.5A2.6 2.6 0 1 0 13.2 3.5A2.6 2.6 0 1 0 8 3.5Z M9 6L16 5Q18 5 20 10L18 11L16 8L14 8L14 13L20 19Q21 21 18 21L12 15L8 17L8 21H5V16L10 12L9 9L5 12L1 9L2 7L5 9Z",
+        "M11 4V18M4 11H18","M4 19C4 0 18 0 18 19","M18 4V18","M11 1V21 M18 7C23 9 21 15 11 16C1 17 -2 9 7 7M3 5L8 7 5 11","M1 18L6 4H16L21 18Z M11 4V18M4 11H18","",
+        runner,
         "M6 11A5 5 0 1 1 16 11A5 5 0 1 1 6 11 M11 0V4M11 18V22M0 11H4M18 11H22M3 3L6 6M16 16L19 19M3 19L6 16M16 6L19 3",
-        "M1 3H21V19H1Z","M1 3H21V19H1Z M11 3V19","M1 2H21V20H1Z M11 2V20M1 11H21","M1 2H21V20H1Z M3 5H11M3 8H11M3 11H11M3 14H11","","","","","M3 2L8 20 11 13 18 10Z","M5 11A6 6 0 1 0 17 11A6 6 0 1 0 5 11Z","M6 16L16 6","M3 13L15 3 19 19Z",
-        "M8 2H2V8M14 2H20V8M2 14V20H8M14 20H20V14M6 11A5 5 0 1 0 16 11A5 5 0 1 0 6 11Z"];
+        "M1 3H21V19H1Z","M1 3H21V19H1Z M11 3V19","M1 2H21V20H1Z M11 2V20M1 11H21","M1 2H21V20H1Z M3 5H11M3 8H11M3 11H11M3 14H11","","","","","","M3 2L8 20 11 13 18 10Z","M5 11A6 6 0 1 0 17 11A6 6 0 1 0 5 11Z","M6 16L16 6","M3 13L15 3 19 19Z",
+        "M8 2H2V8M14 2H20V8M2 14V20H8M14 20H20V14M6 11A5 5 0 1 0 16 11A5 5 0 1 0 6 11Z",runner];
         int i = 0;
         foreach (var n in names)
         {
@@ -141,12 +142,13 @@ public partial class MainView
                 Data = Geometry.Parse(icons[i]),
                 Stroke = n switch
                 {
+                    "Auto Physics" => Brush.Parse("#408119"),
                     "Muscle" => Brushes.Crimson,
                     "Center of Mass" or "Trajectory Path" or "Angular Momentum" or "Follow" => blue,
                     _ => ink
                 },
-                StrokeThickness = n == "Muscle" ? 2.5 : triangle || n == "Silhouette Mode" ? .5 : 1.6,
-                Fill = n is "Select" or "Silhouette Mode" or "Free Selection" ? ink : triangle ? Brushes.Gray : null
+                StrokeThickness = n == "Muscle" ? 2.5 : triangle || n is "Silhouette Mode" or "Auto Physics" ? .5 : 1.6,
+                Fill = n == "Auto Physics" ? Brush.Parse("#65AD23") : n is "Select" or "Silhouette Mode" or "Free Selection" ? ink : triangle ? Brushes.Gray : null
             });
             void Dot(double x, double y, double opacity = 1, bool solid = false)
             {
@@ -158,6 +160,14 @@ public partial class MainView
             if (triangle) { Dot(3, 13); Dot(15, 3); Dot(19, 19); }
             if (n == "Center of Mass") { Dot(4, 4); Dot(18, 4); Dot(4, 18); Dot(18, 18); }
             if (n == "Trajectory Path") { Dot(4, 19); Dot(11, 5); Dot(18, 19); }
+            if (n == "Trajectory Edit")
+            {
+                icon.Children.Add(new Avalonia.Controls.Shapes.Path
+                {
+                    Data = Geometry.Parse("M2 4V18 M7 4V18 M12 4V18"), Stroke = blue, StrokeThickness = 2
+                });
+                Dot(18,4); Dot(18,18);
+            }
             if (n == "Follow") Dot(11, 11, solid: true);
             void PoseDot(double offset, double opacity = 1)
             {
@@ -180,6 +190,15 @@ public partial class MainView
                     PoseDot(5, .32);
                     PoseDot(0);
                     break;
+                case "Onion Keys":
+                    PoseDot(-5, .28);
+                    PoseDot(5, .28);
+                    icon.Children.Add(new Avalonia.Controls.Shapes.Path
+                    {
+                        Data = Geometry.Parse("M11 4L18 11L11 18L4 11Z"),
+                        Stroke = blue, StrokeThickness = 2, Fill = Brushes.White
+                    });
+                    break;
                 case "Continuous":
                     PoseDot(-6, .18);
                     PoseDot(-2, .28);
@@ -190,7 +209,19 @@ public partial class MainView
             var b = Btn("", () => Run(n)); b.Content = new Viewbox { Width = 17, Height = 17, Child = icon }; b.Padding = new(3);
             Hints.Tool(b,n);
             Avalonia.Automation.AutomationProperties.SetName(b,n);
-            buttons[n] = b; Tools.Children.Add(b); i++;
+            buttons[n] = b;
+            if (n == "Trajectory Path")
+            {
+                b.Width = 35;
+                b.HorizontalContentAlignment = HorizontalAlignment.Center;
+                var group = new Grid { Children = { b, MakeTrailLock() } };
+                // Keep the lock visible when the pointer crosses onto it.
+                group.PointerEntered += (_,_) => ShowTrailLock(true);
+                group.PointerExited += (_,_) => ShowTrailLock(lockedModel != null);
+                Tools.Children.Add(group);
+            }
+            else Tools.Children.Add(b);
+            i++;
         }
     }
 }

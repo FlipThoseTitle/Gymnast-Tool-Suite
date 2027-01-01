@@ -8,16 +8,17 @@ internal static class PoseConstraints
     readonly record struct Plane(int Node, V Normal, float Limit);
 
     internal static void Solve(Model model, Dictionary<string,V> pose, Dictionary<string,V>? before,
-        HashSet<string>? floor, BlockContacts? blocks, Element? pivot = null)
+        HashSet<string>? floor, BlockContacts? blocks, Element? pivot = null, bool editing = false,
+        HashSet<Element>? movable = null, bool preserveSample = false)
     {
         var nodes = model.Items.Where(n => n.Point && !n.IsBlock).ToArray();
         var ids = nodes.Select((n,i) => (n.Name,i)).ToDictionary(x => x.Name,x => x.i);
         var target = nodes.Select(n => pose[n.Name]).ToArray();
         var points = (V[])target.Clone();
-        // A pin that was moved by the editor must still respect the surface.
-        // All other pins remain boundaries during propagation.
-        var fixedNodes = nodes.Select(n => n == pivot || n.F("Fixed") != 0 &&
-            (before == null || pose[n.Name] == before[n.Name])).ToArray();
+        // A timeline pin follows its sampled position, even when it changed
+        // since the previous frame. Only an explicit edit can reposition it.
+        var fixedNodes = nodes.Select(n => movable != null && !movable.Contains(n) || n == pivot || n.F("Fixed") != 0 &&
+            !(editing && before != null && pose[n.Name] != before[n.Name])).ToArray();
         foreach (var part in model.Parts.Where(p => p.Anchor != null))
             foreach (var node in part.Nodes) fixedNodes[ids[node.Name]] = true;
         var graph = nodes.Select(_ => new List<int>()).ToArray();
@@ -30,14 +31,22 @@ internal static class PoseConstraints
             graph[a].Add(bones.Count);
             graph[b].Add(bones.Count);
             V old = before != null ? before[nodes[b].Name]-before[nodes[a].Name] : target[b]-target[a];
-            bones.Add(new(a,b,e.F("Length"),Unit(old,V.UnitX)));
+            // A dense imported pose can contain a deliberately closed hand
+            // whose derived macro lengths cannot all match the XML rest pose.
+            float length = preserveSample && before != null ? old.Length() : e.F("Length");
+            bones.Add(new(a,b,length,Unit(old,V.UnitX)));
         }
         int Other(int id,int i) => bones[id].A == i ? bones[id].B : bones[id].A;
         // Solve only connected components touched by the edit.
         var active = new bool[nodes.Length];
         Queue<int> pending = new();
         for (int i=0;i<nodes.Length;i++)
-            if (before == null || target[i] != before[nodes[i].Name]) pending.Enqueue(i);
+        {
+            if (before != null && target[i] == before[nodes[i].Name]) continue;
+            if (!fixedNodes[i]) pending.Enqueue(i);
+            else if (before != null)
+                foreach (int id in graph[i]) pending.Enqueue(Other(id,i));
+        }
         while (pending.TryDequeue(out int i))
         {
             if (active[i] || fixedNodes[i]) continue;

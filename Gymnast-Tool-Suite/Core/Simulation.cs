@@ -360,7 +360,8 @@ internal sealed class Simulation
     internal void ShowAnimated(Dictionary<string,V> pose)
     {
         for (int i=0;i<nodes.Length;i++)
-            if (wasDriven[i] && !heldPoints.ContainsKey(i) && recovery==null)
+            if (!heldPoints.ContainsKey(i) && (wasDriven[i] && recovery==null ||
+                nodes[i].Type == "Node" && nodes[i].F("Fixed") != 0))
                 Display[nodes[i].Name]=pose[nodes[i].Name];
         foreach (var macro in macros)
         {
@@ -517,7 +518,8 @@ internal sealed class Simulation
             Display[nodes[i].Name] = position[i];
         }
         if (obstacles?.Any==true && nodes.Length!=bodies.Count)
-            obstacles.Resolve(Display,lastPose,name => !nodes[ids[name]].IsBlock,OtherPose,rotation:OtherRotation ?? Rotation);
+            obstacles.Resolve(Display,lastPose,name => !nodes[ids[name]].IsBlock && nodes[ids[name]].F("Fixed")==0,
+                OtherPose,rotation:OtherRotation ?? Rotation);
     }
 
     internal sealed record Cache(string[] Names, V[][] Frames)

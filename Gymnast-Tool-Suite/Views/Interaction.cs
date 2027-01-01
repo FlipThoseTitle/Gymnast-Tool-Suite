@@ -10,6 +10,26 @@ internal partial class Viewport
     readonly record struct MarginHandle(Element Capsule, string Key, Point Point, V Start, V End, float Value);
     MarginHandle? grabbedMargin;
     Element? resizing, block;
+    Func<V,V,V>? intervalChange;
+    IPointer? intervalPointer;
+    string? intervalSnapshot;
+    bool intervalFree;
+
+    internal bool CancelIntervalDrag(Key key)
+    {
+        if (intervalPointer == null) return false;
+        if (key != Key.Escape) return true;
+        var pointer = intervalPointer;
+        intervalPointer = null;
+        drag = recorded = false;
+        intervalChange = null;
+        lastClickTool = null;
+        intervalSnapshot = null;
+        foreach (var (node,point) in initial) node.Position = point;
+        pointer.Capture(null);
+        ui.Draw();
+        return true;
+    }
     V blockSize;
     float blockRise;
     float radius1, radius2;
@@ -93,7 +113,7 @@ internal partial class Viewport
 
     (V direction, bool free) Handle(Point p)
     {
-        if (gizmo is not Point origin || ui.selected.Count == 0 || !PrimitiveMove && ui.tool is not ("Move" or "Rotate" or "Scale")) return default;
+        if (gizmo is not Point origin || !PreviewGizmo && (ui.selected.Count == 0 || !PrimitiveMove && ui.tool is not ("Move" or "Rotate" or "Scale"))) return default;
         double radius = ((Vector)(p - origin)).Length;
         if (radius <= 9) return (default, true);
         double best = 5;
@@ -168,7 +188,7 @@ internal partial class Viewport
     }
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
-        ZoomWheel(e.Delta.Y);
+        if (!EditingTrail) ZoomWheel(e.Delta.Y);
         e.Handled = true;
     }
     internal void ZoomWheel(double delta)
@@ -222,11 +242,15 @@ internal partial class Viewport
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
+        ui.PreviewCamera = this;
+        if (MovingPreview || intervalPointer != null) { e.Handled = true; return; }
+        intervalChange = null;
         pendingSelection = null;
+        if (EditingTrail) { e.Handled = true; return; }
         Focus(); down = last = mouse = e.GetPosition(this);
         var buttons = e.GetCurrentPoint(this).Properties;
         if (buttons.IsRightButtonPressed) { turning.Stop(); right = true; navigated = false; e.Pointer.Capture(this); e.Handled = true; return; }
-        bool shortcut = buttons.IsMiddleButtonPressed && e.KeyModifiers is (KeyModifiers.None or KeyModifiers.Control)
+        bool shortcut = !PreviewGizmo && buttons.IsMiddleButtonPressed && e.KeyModifiers is (KeyModifiers.None or KeyModifiers.Control)
             && ui.tool is ("Select" or "Move" or "Rotate" or "Scale")
             && ui.selected.Any(x => x.F("Visible", 1) != 0);
         if (!buttons.IsLeftButtonPressed && !shortcut) return;
@@ -239,6 +263,9 @@ internal partial class Viewport
             ui.RequestFrame(this); return;
         }
         trackball = false; recorded = false; drag = false; axis = default; moving.Clear();
+        if (PreviewGizmo && e.KeyModifiers!=KeyModifiers.None) { e.Handled=true; return; }
+        if (!shortcut && BeginPreviewMove(e)) { e.Handled = true; return; }
+        if (!shortcut && BeginTrail(e)) return;
         bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         bool doubleClick = buttons.IsLeftButtonPressed && e.ClickCount == 2 && lastClickTool == ui.tool;
         lastClickTool = ui.tool;
@@ -313,6 +340,18 @@ internal partial class Viewport
             block = cube; blockSize = Blocks.Size(cube); blockRise = Blocks.Rise(cube);
         }
         moving = ui.model.Vertices(ui.selected);
+        if (ui.IntervalEditing)
+        {
+            // Transform physical drivers, never rewrite a derived macro's binding.
+            foreach (var macro in moving.Where(n => n.Type == "MacroNode" && n.F("NodesCount") > 0).ToArray())
+            {
+                moving.Remove(macro);
+                foreach (var child in ui.part.Nodes.Where(n => n.Type == "Node" &&
+                    macro.A.Any(pair => pair.Key.StartsWith("ChildNode",StringComparison.Ordinal) && pair.Value == n.Name)))
+                    moving.Add(child);
+            }
+            moving.IntersectWith(ui.part.Items);
+        }
         moving.RemoveWhere(n => !n.IsBlock && n.F("Fixed") != 0 && !ui.selected.Contains(n));
         if (moving.Count == 0 || ui.tool is not ("Move" or "Select") && moving.Count < 2 && block == null &&
             !(ui.tool == "Rotate" && moving.First().IsBlock)) return;
@@ -353,12 +392,17 @@ internal partial class Viewport
         trackball = ui.tool == "Rotate" && axis == default && (shortcut || ((Vector)(down - P(pivot))).Length <= BallRadius);
         freeRotation = Quaternion.Identity;
         initial = ui.model.Items.Where(z => z.Point).ToDictionary(z => z, z => z.Position);
+        if (ui.IntervalEditing && block == null && resizing == null && moving.Any(ui.part.Items.Contains))
+            intervalPointer = e.Pointer;
         drag = true; e.Pointer.Capture(this);
     }
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         mouse = e.GetPosition(this); var diff = mouse - last; last = mouse;
         if (((Vector)(mouse - down)).Length >= 3) pendingSelection = null;
+        if (MovingPreview) { MovePreview(mouse); e.Handled=true; return; }
+        if (EditingTrail) { UpdateTrailDrag(mouse); return; }
+        if (CanEditTrail) ui.RequestFrame(this);
         if (boxing) { ui.RequestFrame(this); return; }
         if (right)
         {
@@ -392,7 +436,12 @@ internal partial class Viewport
             return;
         }
         if (ui.Mode == MainView.PhysicsMode.Precomputed) return;
-        if (!recorded) { ui.Record(); recorded = true; }
+        if (!recorded)
+        {
+            if (intervalPointer != null) intervalSnapshot = ui.scene.Save();
+            else ui.Record();
+            recorded = true;
+        }
         if (grabbedMargin is { } margin)
         {
             float delta = ProjectDrag(P(margin.Start), P(margin.End));
@@ -406,8 +455,7 @@ internal partial class Viewport
             ui.Draw(); return;
         }
         foreach (var (x, v) in initial) if (x.Position != v) x.Position = v;
-        V shift = World(mouse, pivot) - World(down, pivot);
-        if (axis != default) shift = axis * V.Dot(axis, shift) / Max(.04f, 1 - MathF.Pow(V.Dot(axis, Forward), 2));
+        V shift = MoveDelta(mouse);
         var start = down - P(pivot); var end = mouse - P(pivot);
         float amount = (float)(mouse.X - down.X - mouse.Y + down.Y) * .012f;
         if (ui.tool == "Scale")
@@ -442,7 +490,12 @@ internal partial class Viewport
         };
         bool free = ui.tool == "Scale" || e.KeyModifiers.HasFlag(KeyModifiers.Control);
         var joint = ui.tool == "Rotate" ? ui.joint : null;
-        ui.model.Transform(moving, Change, free, joint);
+        if (intervalPointer != null)
+        {
+            intervalFree = free;
+            intervalChange = (point,center) => center + (Change(point-center+pivot)-pivot);
+        }
+        ui.model.Transform(moving, Change, free, joint,bindMacros:intervalPointer == null);
         if (free) ui.ClampEdit(ui.model,initial);
         else ui.ConstrainEdit(ui.model,initial,joint);
         ui.Draw();
@@ -450,6 +503,18 @@ internal partial class Viewport
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         mouse = e.GetPosition(this);
+        if (MovingPreview)
+        {
+            if (e.InitialPressMouseButton == MouseButton.Left) { MovePreview(mouse); FinishPreviewMove(true); }
+            e.Handled=true;
+            return;
+        }
+        if (EditingTrail)
+        {
+            if (e.InitialPressMouseButton == MouseButton.Left) { UpdateTrailDrag(mouse); FinishTrail(true); }
+            e.Handled = true;
+            return;
+        }
         ui.ReleaseHeld(e.Timestamp);
         var select = pendingSelection;
         pendingSelection = null;
@@ -483,7 +548,14 @@ internal partial class Viewport
         {
             mouse = e.GetPosition(this); Place(Hit(mouse).Item2, mouse); ui.Run("Select");
         }
-        if (recorded)
+        intervalPointer = null;
+        if (recorded && intervalChange != null && intervalSnapshot != null)
+        {
+            ui.SaveIntervalUndo(intervalSnapshot);
+            intervalSnapshot = null;
+            ui.TransformInterval(moving,intervalChange,intervalFree);
+        }
+        else if (recorded)
             foreach (var p in ui.model.Parts.Where(p => p.Tracks.Any(n =>
                 initial.TryGetValue(n,out var v) && n.Position != v ||
                 initialRotations.TryGetValue(n,out var q) && n.Rotation != q))) ui.CommitPose(p);
@@ -493,7 +565,7 @@ internal partial class Viewport
         hoverBall = hoverCenter && ui.tool == "Rotate" && gizmo is Point origin && ((Vector)(mouse - origin)).Length <= BallRadius;
         if (changed) ui.Refresh(); else ui.Draw();
     }
-    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) { ui.ReleaseHeld(); pendingSelection = null; right = boxing = drag = false; }
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) { FinishPreviewMove(false); CancelIntervalDrag(Key.Escape); FinishTrail(false); ui.ReleaseHeld(); pendingSelection = null; right = boxing = drag = false; }
     void Place(Element? hit, Point p)
     {
         ui.part = ui.XmlTarget();
