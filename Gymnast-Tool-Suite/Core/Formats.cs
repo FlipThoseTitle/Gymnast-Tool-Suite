@@ -87,8 +87,13 @@ public static class Formats
                 V point = new(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
                 if (!float.IsFinite(point.X) || !float.IsFinite(point.Y) || !float.IsFinite(point.Z))
                     throw new InvalidDataException("Invalid coordinate at frame " + i);
-                if (j < first.Length) pose.Points.Add(first[j].Name, point);
-                else if (j - first.Length < second.Length) other!.Points.Add(second[j - first.Length].Name, point);
+                // Consume the center slot without making it an animation track.
+                if (j < first.Length)
+                {
+                    if (first[j].Type != "CenterOfMass") pose.Points.Add(first[j].Name,point);
+                }
+                else if (j - first.Length < second.Length && second[j - first.Length].Type != "CenterOfMass")
+                    other!.Points.Add(second[j - first.Length].Name,point);
             }
             primary.Add(i, pose);
             if (other != null) secondary.Add(i, other);
@@ -108,6 +113,7 @@ public static class Formats
                     if (node.Type != "MacroNode" && pose.Points.TryGetValue(node.Name, out var point))
                         positions[node.Name] = point;
             if (part.Interpolating(frame)) constrain?.Invoke(positions);
+            model.UpdateCenters(positions);
             return positions;
         }
         WriteAnimation(part, path, part.LastFrame + 1, Frame);

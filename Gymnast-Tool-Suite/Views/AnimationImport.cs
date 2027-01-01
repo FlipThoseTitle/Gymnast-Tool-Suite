@@ -110,7 +110,12 @@ public partial class MainView
             if (!accepted) return;
             if (pivot != null)
             {
-                V offset = model.Positions(start)[pivot.Name] - clip.Keys[0].Points[pivot.Name];
+                var current = model.Positions(start);
+                var incoming = clip.Keys[0].Points;
+                var origin = pivot.Type == "CenterOfMass"
+                    ? Model.WeightedCenter(clip.Nodes,incoming,out _) ?? current[pivot.Name]
+                    : incoming[pivot.Name];
+                V offset = current[pivot.Name] - origin;
                 foreach (var (_, source) in layers)
                     foreach (var pose in source.Keys.Values)
                         foreach (var name in pose.Points.Keys) pose.Points[name] += offset;

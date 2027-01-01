@@ -89,7 +89,7 @@ public partial class MainView
             copiedPose == null ? "Click Copy Pose first." : "Copy a pose from a model with matching left and right nodes."));
     }
 
-    Pose ReadPose() => new() { Points = part.Nodes.ToDictionary(n => n.Name,n => n.Position) };
+    Pose ReadPose() => new() { Points = part.Tracks.ToDictionary(n => n.Name,n => n.Position) };
 
     bool Tweenable(int f) => part.Keys.Count >= 2 && f > part.Keys.Keys[0] && f < part.Keys.Keys[^1]
         && (!KeysOnly || part.Keys.ContainsKey(f));

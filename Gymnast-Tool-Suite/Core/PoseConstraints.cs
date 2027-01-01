@@ -221,6 +221,7 @@ internal static class PoseConstraints
             Collide();
             if (count == planes.Count) break;
         }
+        model.UpdateCenters(pose);
     }
 
     static V Unit(V v,V fallback) => v.LengthSquared()>1e-10f ? V.Normalize(v) : fallback;

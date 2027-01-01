@@ -168,6 +168,9 @@ public partial class Part
     public bool RigDefaultsChecked { get; set; }
     internal void CheckRigDefaults()
     {
+        // Discard obsolete center tracks in legacy scenes.
+        foreach (var center in Nodes.Where(n => n.Type == "CenterOfMass"))
+            foreach (var pose in AllPoses) pose.Points.Remove(center.Name);
         if (RigDefaultsChecked) return;
         RigDefaultsChecked = true;
         var names = Nodes.Select(n => n.Name).ToHashSet();
@@ -182,7 +185,7 @@ public partial class Part
     [JsonIgnore] public bool IsPlaceholder => Name == "Untitled.xml" && Items.Count == 0 && !Layer && Keys.Count == 0 && Extra.Count == 0 && Anchor == null;
     [JsonIgnore] public IEnumerable<Element> Nodes => Items.Where(e => e.Point && !e.IsBlock);
     [JsonIgnore] public Element? Primitive => Items.Count == 1 && Items[0].IsBlock ? Items[0] : null;
-    [JsonIgnore] internal IEnumerable<Element> Tracks => Primitive != null ? Items : Nodes;
+    [JsonIgnore] internal IEnumerable<Element> Tracks => Primitive != null ? Items : Nodes.Where(n => n.Type != "CenterOfMass");
 
     internal Quaternion RotationAt(int frame)
     {
@@ -202,6 +205,7 @@ public partial class Part
     public HashSet<int> Ragdoll { get; set; } = [];
     public void Key(int frame)
     {
+        if (!Tracks.Any()) return;
         int left = LeftIndex(frame);
         PutKey(frame, new()
         {
@@ -417,6 +421,7 @@ public class Model
             foreach (var (key, offset) in p.Offsets) if (d.ContainsKey(key)) d[key] = anchor + offset;
         }
         if (Items.Any(n => n.Type == "MacroNode")) FollowChildren(d);
+        else UpdateCenters(d);
     }
 
     // Resolve across XML layers after sampling, independent of import order.
@@ -461,6 +466,43 @@ public class Model
         }
         foreach (var node in nodes.Values)
             if (node.Type == "MacroNode") Evaluate(node);
+        UpdateCenters(positions);
+    }
+
+    // Count physical nodes once, after resolving attachments and constraints.
+    internal static V? WeightedCenter(IEnumerable<Element> nodes, Dictionary<string,V>? pose, out double total)
+    {
+        total = 0;
+        double x = 0, y = 0, z = 0;
+        foreach (var node in nodes)
+        {
+            if (node.Type != "Node") continue;
+            double mass = node.F("Mass",1);
+            if (mass <= 0) continue;
+            var p = pose == null ? node.Position : pose[node.Name];
+            total += mass;
+            x += p.X * mass;
+            y += p.Y * mass;
+            z += p.Z * mass;
+        }
+        return total > 0 ? new V((float)(x/total),(float)(y/total),(float)(z/total)) : null;
+    }
+
+    internal void UpdateCenters(Dictionary<string,V>? pose = null)
+    {
+        var markers = Items.Where(n => n.Type == "CenterOfMass");
+        if (!markers.Any()) return;
+        var center = WeightedCenter(Items,pose,out double mass);
+        foreach (var marker in markers)
+        {
+            // With zero total mass, retain the movable marker.
+            if (pose != null) pose[marker.Name] = center ?? marker.Position;
+            else
+            {
+                if (center is V point && marker.Position != point) marker.Position = point;
+                marker.Set("Mass",(float)mass);
+            }
+        }
     }
 
     public Dictionary<string, V> Apply(int frame = -1) => Apply(frame, new());
@@ -480,6 +522,7 @@ public class Model
                 if (before.Y != after.Y) n.Set("Y", after.Y);
                 if (before.Z != after.Z) n.Set("Z", after.Z);
             }
+        if (frame < 0) UpdateCenters();
         return d;
     }
     public HashSet<Element> Vertices(IEnumerable<Element> selection)
@@ -511,6 +554,8 @@ public class Model
         var moving = chosen.Except(locked).ToHashSet();
         if (moving.Count == 0) return;
         var centers = moving.Where(n => n.Type == "CenterOfMass").ToArray();
+        if (centers.Length > 0)
+            moving.UnionWith(Items.Where(n => n.Type == "Node" && n.F("Mass",1) > 0 && !locked.Contains(n)));
         var drivers = new Queue<Element>(centers);
         HashSet<Element> visited = [];
         while (drivers.TryDequeue(out var parent))

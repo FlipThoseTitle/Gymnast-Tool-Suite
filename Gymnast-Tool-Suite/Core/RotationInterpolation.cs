@@ -131,21 +131,6 @@ public partial class Part
         }
         // Closed loops can reach one joint through several paths.
         PreserveLengths(left,right,output);
-        foreach (var center in Nodes.Where(n => n.Type == "CenterOfMass" && n.F("Fixed")==0))
-        {
-            // Carry the marker with its children, retaining authored offsets.
-            if (!from.ContainsKey(center.Name) || !to.ContainsKey(center.Name)) continue;
-            V delta = default;
-            float mass = 0;
-            foreach (var (key,name) in center.A)
-            {
-                if (!key.StartsWith("ChildNode",StringComparison.Ordinal) || !nodes.TryGetValue(name,out var child)) continue;
-                float w = Math.Max(0,child.F("Mass",1));
-                delta += (output[name]-baseline[name])*w;
-                mass += w;
-            }
-            if (mass > 0) output[center.Name] += delta/mass;
-        }
     }
 
     internal bool SampleCurvePreview(int frame,float blend,Dictionary<string,V> output)

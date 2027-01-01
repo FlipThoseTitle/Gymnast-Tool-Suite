@@ -244,7 +244,7 @@ internal sealed class Simulation
             }
         needsContacts = bodies.Count!=0 || nodes.Any(n=>!n.IsBlock);
         pivot = ids.GetValueOrDefault("NPivot",-1);
-        helpers = ids.Where(p => p.Key is "DetectorH" or "DetectorV" or "Camera" or "COM")
+        helpers = ids.Where(p => p.Key is "DetectorH" or "DetectorV" or "Camera")
             .Select(p => p.Value).ToArray();
         // Vector's EdgesAll includes muscles, in XML order. Length is the
         // authored rest distance, independent of the pose at release.
@@ -333,7 +333,7 @@ internal sealed class Simulation
             if (frame == 0 || !layer.Ragdoll.Contains(frame-1)) continue;
             var points = new Dictionary<string,V>();
             foreach (var n in layer.Nodes)
-                if ((n.Type=="Node" || n.Type=="CenterOfMass" && n.Name=="COM" && pivot>=0) &&
+                if (n.Type=="Node" &&
                     n.F("Fixed")==0 && Display.TryGetValue(n.Name,out var value))
                     points[n.Name]=carried[n.Name]=value;
             recovery[layer] = new(frame-1,points);
@@ -387,6 +387,7 @@ internal sealed class Simulation
             foreach (var (child,weight) in macro.Terms) point+=Display[nodes[child].Name]*weight;
             Display[nodes[macro.Id].Name]=point+nodes[macro.Id].MacroOffset;
         }
+        model.UpdateCenters(Display);
     }
 
     public void Step(Dictionary<string,V> pose, int frame, float dt, SceneData scene, bool interpolated = false, bool advance = true, Dictionary<string,V>? attachment = null)
@@ -562,6 +563,7 @@ internal sealed class Simulation
         if (obstacles?.Any==true && nodes.Length!=bodies.Count)
             obstacles.Resolve(Display,lastPose,name => !nodes[ids[name]].IsBlock && nodes[ids[name]].F("Fixed")==0,
                 OtherPose,rotation:OtherRotation ?? Rotation);
+        model.UpdateCenters(Display);
     }
 
     internal sealed record Cache(string[] Names, V[][] Frames)
@@ -612,8 +614,7 @@ internal sealed class Simulation
         internal BakeTrack(SceneData scene, Model model, bool solid)
         {
             sim = new Simulation(model,false,bakeBlocks:true);
-            var names = sim.nodes.Where(n => (n.Type == "Node" || n.Type == "CenterOfMass" &&
-                n.Name == "COM" && sim.pivot >= 0) && n.F("Fixed") == 0 &&
+            var names = sim.nodes.Where(n => n.Type == "Node" && n.F("Fixed") == 0 &&
                 (solid || sim.layers[n.Name].Ragdoll.Count > 0 || n.F("Cloth") != 0)).Select(n => n.Name).ToArray();
             cache = new Cache(names,solid || names.Length > 0 ? new V[scene.End+1][] : [Array.Empty<V>()]);
             foreach (int id in sim.bodies.Keys)

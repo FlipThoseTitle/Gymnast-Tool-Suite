@@ -74,16 +74,6 @@ internal static class Creation
         return [origin + size.Y * V.UnitY, origin, origin + size.Z * V.UnitZ, origin + size.X * V.UnitX];
     }
 
-    internal static void SetCenter(Element center, Element[] children)
-    {
-        center.SetChildren(children);
-        if (children.Length == 0) return;
-        float mass = children.Sum(n => n.F("Mass",1));
-        center.Set("Mass",mass);
-        center.Position = children.Aggregate(V.Zero,(sum,n) => sum+n.Position*
-            (mass > 0 ? n.F("Mass",1)/mass : 1f/children.Length));
-    }
-
     internal static List<Element> Build(Model model, string type, Element[] nodes, Element[] links,
         V origin, V right, V up, ConnectionMode mode = ConnectionMode.Chain, bool ground = false)
     {
@@ -134,7 +124,12 @@ internal static class Creation
                 origin = nodes.Aggregate(V.Zero,(sum,n) => sum+n.Position/nodes.Length);
             var point = Add(type, origin);
             if (type == "MacroNode") point.SetChildren(nodes);
-            if (type == "CenterOfMass") SetCenter(point,nodes);
+            if (type == "CenterOfMass")
+            {
+                point.SetChildren(nodes);
+                point.Position = Model.WeightedCenter(model.Items,null,out var mass) ?? origin;
+                point.Set("Mass",(float)mass);
+            }
             return result;
         }
         if (type == "Capsule" && links.Length > 0)

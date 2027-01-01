@@ -228,6 +228,7 @@ public partial class MainView : UserControl
     internal void Refresh() => RefreshPanels(true);
     void RefreshPanels(bool changed, bool reveal = true)
     {
+        if (changed) foreach (var m in scene.Models) m.UpdateCenters();
         if (changed) { ResetPhysics(); ClearTrails(); foreach (var c in cameras) c.ResetGhosts(); }
         end.Text = scene.End.ToString();
         Inspect(); Hierarchy(reveal, selectionOnly: !changed); timeline.Resize(); Draw(); UpdateTitle();

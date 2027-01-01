@@ -33,6 +33,8 @@ public partial class MainView
         HashSet<string> moving = [h.Node.Name];
         Queue<Element> queue = new();
         queue.Enqueue(h.Node);
+        if (h.Node.Type == "CenterOfMass")
+            foreach (var node in nodes.Values.Where(n => n.Type == "Node" && n.F("Mass",1) > 0)) Add(node.Name);
         void Add(string name)
         {
             if (nodes.TryGetValue(name,out var n) && n.Point && n.F("Fixed")==0 && moving.Add(name))

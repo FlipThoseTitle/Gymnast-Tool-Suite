@@ -77,9 +77,7 @@ public partial class MainView
                 momenta.Add(computed);
             foreach (var marker in centers)
             {
-                var children = marker.A.Where(a => a.Key.StartsWith("ChildNode")).Select(a => a.Value).ToHashSet();
-                var group = nodes.Where(n => children.Contains(n.Name)).ToArray();
-                if (Momentum.Measure(group.Length > 0 ? group : nodes, pose, before, after, rate, pose[marker.Name]) is Momentum result)
+                if (Momentum.Measure(nodes, pose, before, after, rate, pose[marker.Name]) is Momentum result)
                     momenta.Add(result);
             }
         }

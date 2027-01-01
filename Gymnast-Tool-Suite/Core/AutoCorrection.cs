@@ -24,13 +24,7 @@ internal static class AutoCorrection
         fps = Math.Max(1,fps);
         var body = part.Nodes.Where(n => n.Name is not ("Camera" or "DetectorH" or "DetectorV")
             && input[0].ContainsKey(n.Name)).ToArray();
-        var marker = body.Where(n => n.Type == "CenterOfMass")
-            .OrderByDescending(n => n.Name == "COM").ThenByDescending(n => n.F("NodesCount")).FirstOrDefault();
-        var members = marker?.A.Where(p => p.Key.StartsWith("ChildNode",StringComparison.Ordinal))
-            .Select(p => p.Value).ToHashSet();
-        var masses = body.Where(n => n.Type == "Node" && n.F("Mass",1) > 0).ToArray();
-        if (members != null && masses.Any(n => members.Contains(n.Name)))
-            masses = masses.Where(n => members.Contains(n.Name)).ToArray();
+        var masses = model.Items.Where(n => n.Type == "Node" && n.F("Mass",1) > 0).ToArray();
         float total = masses.Sum(n => n.F("Mass",1));
         var weights = masses.Select(n => (n.Name, Weight: n.F("Mass",1)/total)).ToArray();
         V Center(Dictionary<string,V> pose)

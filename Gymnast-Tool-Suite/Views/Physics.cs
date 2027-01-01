@@ -261,6 +261,7 @@ public partial class MainView
         var index = RenderIndex(m);
         world.Resolve(pose,before,name => !index[name].IsBlock && index[name].F("Fixed") == 0 &&
             (Mode != PhysicsMode.Off || index[name].F("Cloth") == 0));
+        m.UpdateCenters(pose);
     }
 
     internal async Task ExportAnimation(string path)

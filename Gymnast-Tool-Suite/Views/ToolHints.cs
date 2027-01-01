@@ -61,7 +61,7 @@ internal static class Hints
             "Follow" => ("Follow an Object", "Select one object, then click here to keep it in view."),
             "Create Node" => ("Create a Node", "Click in the scene to place a point you can move and connect."),
             "Create MacroNode" => ("Create a MacroNode", "Select nodes first to make a point that follows them. With none selected, click to place a point on its own."),
-            "Create Center of Mass" => ("Create a Balance Point", "Select nodes to create or update their center of mass. Drag the center to move its children. With no selection, click to place a new center or select the existing one."),
+            "Create Center of Mass" => ("Create a Balance Point", "The center follows the mass of all physical nodes in the model. Drag it to move the body. Selected nodes define its child list."),
             "Create Edges" => ("Connect Nodes in Order", "Select two or more nodes to join them in a chain. With fewer selected, click to place a new edge."),
             "Create Muscle" => ("Create a Muscle", "Select two nodes to link them. On a chain, each muscle spans one joint. With fewer than two nodes, click to place a new pair."),
             "Create Triangle" => ("Create Triangles", "Select three nodes for one face. More nodes create a face for every group of three. With fewer, click to place a complete triangle."),

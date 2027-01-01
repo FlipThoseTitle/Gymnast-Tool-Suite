@@ -18,14 +18,14 @@ public partial class MainView
         return name;
     }
 
-    bool MatchesPose(Pose pose) => pose.Points.Count == part.Nodes.Count()
-        && part.Nodes.All(n => pose.Points.ContainsKey(n.Name));
+    bool MatchesPose(Pose pose) => pose.Points.Count == part.Tracks.Count()
+        && part.Tracks.All(n => pose.Points.ContainsKey(n.Name));
 
     bool CanMirror(Pose pose)
     {
-        if (pose.Points.Count != part.Nodes.Count()) return false;
+        if (pose.Points.Count != part.Tracks.Count()) return false;
         bool paired = false;
-        foreach (var node in part.Nodes)
+        foreach (var node in part.Tracks)
         {
             string name = node.Name;
             if (!pose.Points.ContainsKey(name)) return false;
@@ -46,14 +46,15 @@ public partial class MainView
         string? root = part.TweenRoot();
         var a = pair == null ? V.Zero : points[pair];
         var b = pair == null ? V.Zero : points[Partner(pair,points)];
-        var pivot = root == null ? (a+b)/2 : points[root];
+        var pivot = root == null ? (a+b)/2 : points.TryGetValue(root,out var origin) ? origin :
+            Model.WeightedCenter(part.Nodes,points,out _) ?? (a+b)/2;
         var side = points.TryGetValue("NPelvisF",out var front) && (root != null || pair != null)
             ? V.Cross(V.UnitY,front-pivot) : a-b;
         side.Y = 0;
         return (pivot,side.LengthSquared()<1e-8f ? V.UnitX : V.Normalize(side));
     }
 
-    static bool PoseTarget(Element node) => node.Name is not ("Camera" or "DetectorH" or "DetectorV");
+    static bool PoseTarget(Element node) => node.Type != "CenterOfMass" && node.Name is not ("Camera" or "DetectorH" or "DetectorV");
     bool HasPasteTarget() => selected.Count == 0 ? part.Nodes.Any(PoseTarget) :
         model.Vertices(selected).Any(n => PoseTarget(n) && part.Nodes.Contains(n));
     const string SelectionHint = "Select nodes on this layer or clear the selection.";
@@ -68,7 +69,7 @@ public partial class MainView
         var current = ReadPose();
         if (tweenPreview != null)
         {
-            foreach (var n in part.Nodes) current.Points[n.Name] = tweenPreview[n.Name];
+            foreach (var n in part.Tracks) current.Points[n.Name] = tweenPreview[n.Name];
         }
         if (command == "Copy Pose")
         {

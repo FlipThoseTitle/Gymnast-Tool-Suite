@@ -76,7 +76,7 @@ internal partial class Viewport : Surface
     {
         var centers = m.Items.Where(e => e.Type == "CenterOfMass").ToArray();
         foreach (var node in centers.Where(e => e.F("Visible", 1) != 0)) yield return Ground(node.Position);
-        if (centers.Length == 0 && WeightedCenter(m.Items, m.Positions()) is V com) yield return Ground(com);
+        if (centers.Length == 0 && Model.WeightedCenter(m.Items, m.Positions(), out _) is V com) yield return Ground(com);
     }
     public void RevealGround()
     {
@@ -511,17 +511,6 @@ internal partial class Viewport : Surface
     static readonly IBrush massBlue = Brush.Parse("#3043BC");
     static readonly Pen dropPen = new(Brush.Parse("#903043BC"), 1, dashStyle: DashStyle.Dash);
     static V Ground(V position) => new(position.X, 0, position.Z);
-    static V? WeightedCenter(IEnumerable<Element> nodes, Dictionary<string, V> positions)
-    {
-        double total = 0, x = 0, y = 0, z = 0;
-        foreach (var node in nodes.Where(e => e.Type == "Node"))
-        {
-            double mass = node.F("Mass", 1);
-            var p = positions[node.Name];
-            total += mass; x += p.X * mass; y += p.Y * mass; z += p.Z * mass;
-        }
-        return total > 0 ? new V((float)(x / total), (float)(y / total), (float)(z / total)) : null;
-    }
     void DrawMass(DrawingContext c, V position, bool active)
     {
         var point = P(position);
@@ -701,7 +690,7 @@ internal partial class Viewport : Surface
                      e.F("Visible", 1) != 0 && pos.TryGetValue(e["End1"], out var a) && pos.TryGetValue(e["End2"], out var b))
                 links.Add((m, e, a, b));
         }
-        if (showMass && !hasCenter && WeightedCenter(items.Values, pos) is V computed)
+        if (showMass && !hasCenter && Model.WeightedCenter(items.Values, pos, out _) is V computed)
             centersOfMass.Add((m, null, computed));
     }
 

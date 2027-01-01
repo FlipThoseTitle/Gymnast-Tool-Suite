@@ -177,7 +177,7 @@ public partial class MainView
                 Foreground = set == null ? Brush.Parse("#353E4A") : Brushes.Black
             };
             if (axis) coordinates[key] = editor;
-            string help = total
+            string help = mass && set == null ? "Sum of the physical node masses in this model." : total
                 ? $"Total mass of {masses.Count} selected nodes in kilograms. Changing it divides the mass equally."
                 : AttributeHelp(key);
             bool numeric = set != null && !Element.Reference(key) && key is not ("Name" or "Model" or "Source") &&
@@ -200,10 +200,11 @@ public partial class MainView
             if (set == null) return;
 
             SelectionState? beforeSelection = null;
-            void Commit(string before)
+            void Commit(string before, Dictionary<Element,V>? start)
             {
-                if (axis)
-                    foreach (var layer in owner.Parts.Where(p => p.Tracks.Any(targets.Contains))) CommitPose(layer);
+                if (start != null)
+                    foreach (var layer in owner.Parts.Where(p => p.Tracks.Any(n =>
+                        start.TryGetValue(n,out var original) && n.Position != original))) CommitPose(layer);
                 if (scene.Save() != before) PushUndo(before, beforeSelection!);
                 Dispatcher.UIThread.Post(Refresh);
             }
@@ -243,7 +244,7 @@ public partial class MainView
                     owner.Apply();
                     if (axis) ConstrainEdit(owner,start!);
                     text = editor.Text ?? "";
-                    Commit(old);
+                    Commit(old,start);
                 }
                 catch (Exception ex) { Revert(old, ex); }
             };
@@ -286,8 +287,8 @@ public partial class MainView
                 },
                 () =>
                 {
+                    if (beforeDrag != null) Commit(beforeDrag,initial);
                     initial = null;
-                    if (beforeDrag != null) Commit(beforeDrag);
                     beforeDrag = null;
                 }, step, positive ? 0 : double.MinValue, whole: whole, begin: () =>
                 {
@@ -469,7 +470,9 @@ public partial class MainView
             return !flags.Contains(key) && targets.All(t => t.A.ContainsKey(key));
         }
         var keys = x.A.Keys.Where(ShowAttribute).ToList();
-        if (masses.Count == targets.Count) keys.Add("Mass");
+        if (targets.FirstOrDefault(n => n.Type == "CenterOfMass") is { } center)
+            Field("Mass",center["Mass"],null,"Total Mass (kg)");
+        else if (masses.Count == targets.Count) keys.Add("Mass");
         if (batch && keys.Count == 0 && toggles.Length == 0)
             Fields.Children.Add(new TextBlock { Text = "No shared editable properties.", Margin = new(5) });
         foreach (var section in keys.GroupBy(Group).OrderBy(group => group.Key.StartsWith("Position") ? 0 : group.Key == "Physics" ? 1 : 2))

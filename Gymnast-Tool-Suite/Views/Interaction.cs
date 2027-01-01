@@ -370,7 +370,10 @@ internal partial class Viewport
             void AddDriver(Element n)
             {
                 if (!visited.Add(n) || !n.IsBlock && n.F("Fixed") != 0 && !ui.selected.Contains(n)) return;
-                if (n.Type == "CenterOfMass") drivers.Add(n);
+                if (n.Type == "CenterOfMass")
+                {
+                    foreach (var node in index.Values.Where(p => p.Type == "Node" && p.F("Mass",1) > 0)) AddDriver(node);
+                }
                 else if (n.Type != "MacroNode" || n.F("NodesCount") == 0) { drivers.Add(n); return; }
                 foreach (var pair in n.A.Where(pair => pair.Key.StartsWith("ChildNode")))
                     if (index.TryGetValue(pair.Value,out var child) && child.Point) AddDriver(child);

@@ -57,14 +57,6 @@ internal sealed record AutoPhysicsPass(int First, Dictionary<string,V>[] Contact
             o.Strength,o.Correct,o.Smooth,o.Rotate,o.Secondary,o.Selection,token,touching[range],o.From);
         var nodes = part.Nodes.Where(n => n.F("Fixed")==0 &&
             n.Name is not ("Camera" or "DetectorH" or "DetectorV")).ToArray();
-        var centers = nodes.Where(n=>n.Type=="CenterOfMass").Select(marker =>
-        {
-            var children = marker.A.Where(a=>a.Key.StartsWith("ChildNode",StringComparison.Ordinal))
-                .Select(a=>a.Value).ToHashSet();
-            var group = part.Nodes.Where(n=>n.Type=="Node" && children.Contains(n.Name) && n.F("Mass",1)>0)
-                .Select(n=>(n.Name,Mass:n.F("Mass",1))).ToArray();
-            return (marker.Name,group,total:group.Sum(p=>p.Mass));
-        }).Where(c=>c.total>0).ToArray();
         var edges = part.Items.Where(e => e.Type == "Edge" && e.F("Length")>0 &&
             source[0].ContainsKey(e["End1"]) && source[0].ContainsKey(e["End2"])).ToArray();
         int conflict = -1;
@@ -98,14 +90,6 @@ internal sealed record AutoPhysicsPass(int First, Dictionary<string,V>[] Contact
                     model.FollowChildren(pose);
                     if (!edges.Any(Invalid)) break;
                 }
-            }
-            // Follow the actual body displacement after limb correction while
-            // retaining any offset authored on the center control.
-            foreach (var c in centers)
-            {
-                V movement = default;
-                foreach (var (name,mass) in c.group) movement += mass*(pose[name]-before[name]);
-                pose[c.Name] = before[c.Name]+movement/c.total;
             }
             foreach (var node in nodes)
                 if (!float.IsFinite(pose[node.Name].LengthSquared()))

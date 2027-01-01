@@ -57,7 +57,7 @@ public partial class MainView
             else
             {
                 Record();
-                Creation.SetCenter(existing,nodes);
+                existing.SetChildren(nodes);
                 SetActive(model,part,existing);
                 Refresh();
             }
