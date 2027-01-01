@@ -375,7 +375,8 @@ public partial class MainView : UserControl
             bool collide = Mode == PhysicsMode.Off && (barriers.ContainsKey(m) || interpolate);
             var before = collide && sweep ? m.Positions() : null;
             m.Apply(scene.Frame, buffer);
-            if (!sweep && simulations.TryGetValue(m,out var simulation)) simulation.ResetMotion(buffer);
+            if (!sweep && simulations.TryGetValue(m,out var simulation))
+                simulation.ResetMotion(buffer,playback ? null : scene.Frame);
             if (collide)
             {
                 if (interpolate || sweep) SolvePose(m,buffer,before);

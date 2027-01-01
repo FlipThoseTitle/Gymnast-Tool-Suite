@@ -193,16 +193,15 @@ public partial class MainView
         {
             var current = m.Positions(next);
             var following = m.Positions(next+1);
-            foreach (var layer in m.Parts)
-            {
-                if (layer.LastFrame < 0 || layer.HoldPreview(next)) continue;
-                if (layer.SampleCurvePreview(next,blend,current)) continue;
-                foreach (var n in layer.Tracks)
-                    current[n.Name] = V.Lerp(current[n.Name],following[n.Name],blend);
-            }
-            m.FollowChildren(current);
+            bool curve = m.BlendPreview(next,blend,current,following);
             if (Mode == PhysicsMode.Off)
-                SolvePose(m,current,sampled.GetValueOrDefault(m) ?? m.Positions());
+            {
+                // Dense samples already define the pose. Solving XML rest lengths
+                // only between them pulls the rig back towards unanimated layers.
+                var before = sampled.GetValueOrDefault(m);
+                if (curve) SolvePose(m,current,before);
+                else BlockPose(m,current,before);
+            }
             sampled[m] = current;
         }
         UpdateFrame();

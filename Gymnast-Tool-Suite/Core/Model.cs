@@ -395,6 +395,21 @@ public class Model
         return d;
     }
 
+    // Playback and cloth must use the same attachment positions between keys.
+    internal bool BlendPreview(int frame, float blend, Dictionary<string,V> current, Dictionary<string,V> following)
+    {
+        bool curve = false;
+        foreach (var layer in Parts)
+        {
+            if (layer.LastFrame < 0 || layer.HoldPreview(frame)) continue;
+            if (layer.SampleCurvePreview(frame,blend,current)) { curve = true; continue; }
+            foreach (var n in layer.Tracks)
+                current[n.Name] = V.Lerp(current[n.Name],following[n.Name],blend);
+        }
+        FollowChildren(current);
+        return curve;
+    }
+
     internal void FollowAttachments(Dictionary<string,V> d)
     {
         foreach (var p in Parts) if (p.Anchor != null && d.TryGetValue(p.Anchor, out var anchor))

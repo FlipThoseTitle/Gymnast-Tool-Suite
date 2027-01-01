@@ -141,8 +141,11 @@ internal sealed class Simulation
         ids.TryGetValue(item.Name,out int id) && nodes[id] == item && bodies.TryGetValue(id,out var body)
             ? body.Rotation : blockLayers.TryGetValue(item,out var layer) ? layer.RotationAt(currentFrame) : item.Rotation;
 
-    internal void ResetMotion(Dictionary<string,V> pose)
+    bool continuingCloth;
+
+    internal void ResetMotion(Dictionary<string,V> pose, int? scrubFrame = null)
     {
+        continuingCloth = false;
         lastFrame = -1;
         anchorFrame = preparedFrame = -1;
         recovery = null;
@@ -150,12 +153,21 @@ internal sealed class Simulation
         lastPose.Clear();
         for (int i=0;i<nodes.Length;i++)
         {
-            if (!bodies.ContainsKey(i))
+            // A scrub moves the anchors. Keep the live particle and its motion
+            // history unless the destination pose explicitly controls it.
+            if (scrubFrame is int frame && wasDynamic[i] && clothLayer[i] is { } layer &&
+                nodes[i].F("Fixed") == 0 && (ragdollFrames.Contains(frame) || !layer.Drives(nodes[i].Name,frame)))
+                continuingCloth = true;
+            else if (!bodies.ContainsKey(i))
             {
                 previous[i] = position[i] = pose[nodes[i].Name];
                 velocity[i] = releaseVelocity[i] = V.Zero;
                 wasDriven[i] = wasDynamic[i] = false;
             }
+        }
+        if (continuingCloth) UpdateMacros();
+        for (int i=0;i<nodes.Length;i++)
+        {
             Display[nodes[i].Name] = position[i];
         }
     }
@@ -321,40 +333,26 @@ internal sealed class Simulation
         return timelinePose;
     }
 
-    // The game advances physics before drawing the next animation sample.
-    // Keep the authored points separate so playback smoothing never changes keys.
-    readonly Dictionary<string,V> anchors = new();
-    Dictionary<string,V> older = new(), priorPose = new(), nextPose = new();
+    readonly Dictionary<string,V> anchors = new(), priorPose = new();
     int anchorFrame = -1;
     internal void TimelineStep(Dictionary<string,V> pose, int frame, int tick, SceneData scene, bool advance=true, int phase=0)
     {
-        bool animate = clothLinks.Length != 0 && !ragdollFrames.Contains(frame) && frame > 0 &&
-            !ragdollFrames.Contains(frame-1) && advance;
-        if (clothLinks.Length != 0 && frame != anchorFrame)
+        // The editor displays exact keys, unlike Vector's midpoint-buffered
+        // animation. Project onto the editor's current subframe, including holds.
+        float t = Math.Clamp(((long)tick*scene.Fps+phase-(long)(frame-1)*TickRate)/(float)TickRate,0,1);
+        bool interpolate = advance && t < 1 && frame > 0 && clothLinks.Length != 0 &&
+            !ragdollFrames.Contains(frame) && !ragdollFrames.Contains(frame-1);
+        if (interpolate)
         {
-            if (anchorFrame < 0 || anchorFrame+1 != frame)
+            if (anchorFrame != frame)
             {
-                model.Positions(Math.Max(0,frame-2),older);
-                model.Positions(Math.Max(0,frame-1),priorPose);
+                model.Positions(frame-1,priorPose);
+                anchorFrame = frame;
             }
-            else (older,priorPose,nextPose)=(priorPose,nextPose,older);
-            nextPose.Clear();
-            foreach (var (k,v) in pose) nextPose[k]=v;
-            anchorFrame=frame;
+            foreach (var (name,value) in priorPose) anchors[name]=value;
+            model.BlendPreview(frame-1,t,anchors,pose);
         }
-        if (animate)
-        {
-            // ControllerAnimations.SetBufferFrame uses the midpoints either
-            // side of the control pose, with two intermediate samples at 20 fps.
-            float t=Math.Clamp(((long)(tick-1)*scene.Fps+phase-(long)(frame-1)*TickRate)/(float)TickRate,0,1);
-            float a=.5f*(1-t)*(1-t), b=.5f*t*t;
-            foreach (var (name,control) in priorPose)
-                anchors[name]=control+(older[name]-control)*a+(nextPose[name]-control)*b;
-            foreach (var layer in model.Parts)
-                if (layer.HoldPreview(frame-1))
-                    foreach (var node in layer.Nodes) anchors[node.Name]=priorPose[node.Name];
-        }
-        Step(pose,frame,1f/TickRate,scene,advance:advance,attachment:animate ? anchors : null);
+        Step(pose,frame,1f/TickRate,scene,advance:advance,attachment:interpolate ? anchors : null);
     }
 
     internal void ShowAnimated(Dictionary<string,V> pose)
@@ -413,7 +411,7 @@ internal sealed class Simulation
             bool active = n.Type == "Node" && n.F("Fixed") == 0 &&
                 (ragdoll || clothLayer[i] != null && !driven);
             // Measure motion once per timeline frame, independent of solver substeps.
-            if (active && !held && incoming != null && n.Type == "Node")
+            if (active && !held && incoming != null && !(continuingCloth && wasDynamic[i]))
             {
                 V start = incoming[n.Name], before = prior?[n.Name] ?? start;
                 position[i] = start;
@@ -457,6 +455,18 @@ internal sealed class Simulation
             }
             wasDynamic[i] = active;
         }
+        // A new clip can start far from the XML bind pose. Fit loose cloth
+        // without advancing time or turning that displacement into velocity.
+        if (!ragdoll && lastFrame < 0 && !continuingCloth && clothLinks.Length != 0)
+        {
+            for (int pass=0;pass<16;pass++)
+                foreach (var link in clothLinks)
+                    link.Solve(position,mobile[link.A],mobile[link.B]);
+            for (int i=0;i<nodes.Length;i++)
+                if (mobile[i]) previous[i]=position[i];
+        }
+        continuingCloth = false;
+        lastFrame = frame;
         // Cloth links must follow the simulated skeleton, even when their
         // macro endpoint belongs to another animation layer.
         if (advance && ragdoll && hasMacroLinks) UpdateMacros();
