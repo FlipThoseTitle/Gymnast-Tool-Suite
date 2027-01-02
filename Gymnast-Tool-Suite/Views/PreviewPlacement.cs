@@ -152,8 +152,7 @@ internal partial class Viewport
     V MoveDelta(Point at)
     {
         if (plane!=default) return PlaneDelta(at);
-        V delta=World(at,pivot)-World(down,pivot);
-        return axis==default ? delta : axis*V.Dot(axis,delta)/Max(.04f,1-MathF.Pow(V.Dot(axis,Forward),2));
+        return axis == default ? World(at,pivot)-World(down,pivot) : AxisDelta(pivot,axis,at-down);
     }
 
     internal void FinishPreviewMove(bool keep)

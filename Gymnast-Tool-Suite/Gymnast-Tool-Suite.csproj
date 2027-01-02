@@ -6,6 +6,7 @@
   </PropertyGroup>
   
   <ItemGroup>
+    <InternalsVisibleTo Include="Gymnast-Tool-Suite.Tests" />
     <AvaloniaResource Include="Assets\**" />
   </ItemGroup>
 

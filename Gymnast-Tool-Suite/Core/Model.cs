@@ -618,9 +618,14 @@ public class SceneData
     public const int DefaultFps = 20;
     public int Fps { get; set; } = DefaultFps;
     public string Save() => JsonSerializer.Serialize(this, SceneJsonContext.Default.SceneData);
+    // In-memory history is already in the current format. Loading a file
+    // also migrates legacy rigs, which would change an undo snapshot.
+    internal static SceneData FromSnapshot(string text) =>
+        JsonSerializer.Deserialize(text, SceneJsonContext.Default.SceneData) ?? throw new InvalidDataException();
+
     public static SceneData Read(string text)
     {
-        var s = JsonSerializer.Deserialize(text, SceneJsonContext.Default.SceneData) ?? throw new InvalidDataException();
+        var s = FromSnapshot(text);
         if (!text.Contains("\"Models\"") || s.Models.Count == 0 || s.End < 0 || s.Fps is < 1 or > 240) throw new InvalidDataException("Invalid GTS scene.");
         foreach (var m in s.Models)
         {

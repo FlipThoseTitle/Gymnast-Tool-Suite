@@ -5,7 +5,7 @@ public partial class MainView
     // A selection step keeps only identifiers. Scene edits also carry the scene
     // snapshot so restored selections can resolve against recreated objects.
     internal sealed record SelectionState(int ModelIndex, int SourceIndex, bool WholeModel,
-        string[] Elements, int[] Sources, (int Source, string Section)[] Sections, string? Joint);
+        string[] Elements, int[] Sources, (int Source, string Section)[] Sections, string? Joint, string? ModelFilter);
 
     sealed record HistoryEntry(string? Data, SelectionState Selection);
     readonly Stack<HistoryEntry> undo = new(), redo = new();
@@ -13,7 +13,7 @@ public partial class MainView
     internal SelectionState CaptureSelection() => new(
         scene.Models.IndexOf(model), model.Parts.IndexOf(part), modelSelected,
         selected.Select(e => e.Name).ToArray(), selectedSources.Select(p => model.Parts.IndexOf(p)).ToArray(),
-        selectedSections.Select(s => (model.Parts.IndexOf(s.Source), s.Section)).ToArray(), joint?.Name);
+        selectedSections.Select(s => (model.Parts.IndexOf(s.Source), s.Section)).ToArray(), joint?.Name, ModellingMode ? filter : null);
 
     internal void RememberSelection(SelectionState before)
     {
@@ -50,7 +50,7 @@ public partial class MainView
         (back ? redo : undo).Push(new(entry.Data == null ? null : scene.Save(), CaptureSelection()));
         if (entry.Data != null)
         {
-            var restored = SceneData.Read(entry.Data);
+            var restored = SceneData.FromSnapshot(entry.Data);
             // History recreates the scene. Rebind the lock independently of selection.
             if (followTarget is { } target &&
                 restored.Models.FirstOrDefault(m => m.Name == target.owner.Name) is { } owner &&
@@ -65,7 +65,13 @@ public partial class MainView
             Restore(restored);
         }
 
-        var state = entry.Selection;
+        RestoreSelection(entry.Selection);
+        RefreshPanels(false);
+    }
+
+    void RestoreSelection(SelectionState state)
+    {
+        if (ModellingMode && state.ModelFilter != null) filter = state.ModelFilter;
         model = scene.Models[state.ModelIndex];
         part = model.Parts[state.SourceIndex];
         modelSelected = state.WholeModel;
@@ -81,6 +87,5 @@ public partial class MainView
         chain.Clear();
         rangeAnchor = selectedSections.Count != 0 ? selectedSections.Last()
             : selectedSources.Count != 0 ? selectedSources.Last() : selected.LastOrDefault();
-        RefreshPanels(false);
     }
 }

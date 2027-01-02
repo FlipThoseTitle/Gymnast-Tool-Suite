@@ -64,7 +64,7 @@ internal sealed class BlockContacts
     public void Resolve(Dictionary<string,V> pose, Dictionary<string,V>? before = null,
         Func<string,bool>? mobile = null, Func<Model,Dictionary<string,V>>? other = null,
         int? translationAxis = null, Func<Element,Quaternion>? rotation = null,
-        Func<string,V,V,V>? contact = null)
+        Func<string,V,V,V>? contact = null, bool rigidGroup = false)
     {
         if (!Any) return;
         world.Clear();
@@ -103,10 +103,14 @@ internal sealed class BlockContacts
         bool Moves(Model m,string name) => m == owner && (mobile == null || mobile(name));
         // A label drag has one degree of freedom. Move all selected points
         // immediately so later shapes see the already corrected position.
-        var group = translationAxis.HasValue ? pose.Keys.Where(n => Moves(owner,n)).ToArray() : null;
+        var group = rigidGroup || translationAxis.HasValue ? pose.Keys.Where(n => Moves(owner,n)).ToArray() : null;
         void ShiftGroup(V push)
         {
-            int axis = translationAxis!.Value;
+            if (translationAxis is not int axis)
+            {
+                foreach (var name in group!) pose[name] += push;
+                return;
+            }
             if (Math.Abs(push[axis]) < 1e-7f) return;
             V shift = default;
             shift[axis] = push.LengthSquared()/push[axis];

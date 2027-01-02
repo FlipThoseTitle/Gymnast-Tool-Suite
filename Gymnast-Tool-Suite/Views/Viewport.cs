@@ -286,8 +286,8 @@ internal partial class Viewport : Surface
             c.DrawEllipse(null, new Pen(colors[2], 1), actual, 10, 10);
         }
         bool editable = !ui.Transforming && (ui.Mode == MainView.PhysicsMode.Off || ui.Mode == MainView.PhysicsMode.Live && ui.tool == "Move");
-        bool movingGhost = PreviewGizmo;
-        if (movingGhost || editable && (PrimitiveMove || ui.tool is "Move" or "Rotate" or "Scale") && ui.selected.Any(x => x.F("Visible", 1) != 0))
+        bool movingGhost = PreviewGizmo && ui.tool == "Move";
+        if (movingGhost || editable && (ui.tool is "Move" or "Rotate" or "Scale") && ui.selected.Any(x => x.F("Visible", 1) != 0))
         {
             var set = ui.model.Vertices(ui.selected);
             if (movingGhost || set.Count>0)
@@ -327,7 +327,7 @@ internal partial class Viewport : Surface
                     }
                     var b = P(pivot + basis[i] * 65 / Scale(pivot));
                     if (((Vector)(b - p)).Length < 8) continue;
-                    if (movingGhost || PrimitiveMove || ui.tool == "Move")
+                    if (movingGhost || ui.tool == "Move")
                     {
                         Vector delta = b - p;
                         var dir = delta / delta.Length;
@@ -343,7 +343,7 @@ internal partial class Viewport : Surface
                     }
                     handles.Add((p, b, basis[i]));
                 }
-                if (movingGhost || PrimitiveMove || ui.tool == "Move")
+                if (movingGhost || ui.tool == "Move")
                 {
                     c.DrawEllipse(null, new Pen(ink, 3), p, 7, 7);
                     c.DrawEllipse(null, new Pen(centerActive ? gold : Brushes.White, 1.6), p, 7, 7);
@@ -727,6 +727,7 @@ internal partial class Viewport : Surface
         IEnumerable<Element> elements = previewFigures == null ? items.Values : previewFigures;
         foreach (var e in elements)
         {
+            if (picking && ui.ModellingMode && !Creating && !ui.Allows(e)) continue;
             if (e.IsBlock && e.F("Visible",1) != 0)
             {
                 var size = Blocks.Size(e);
@@ -776,6 +777,7 @@ internal partial class Viewport : Surface
         foreach (var e in items.Values)
         {
             if (picking && Creating && e.Type == "Muscle") continue;
+            if (picking && ui.ModellingMode && !Creating && !ui.Allows(e)) continue;
             if (e.Point != (points == 1) || e.F("Visible", 1) == 0) continue;
             bool active = ui.selected.Contains(e);
             if (e.Point)

@@ -23,7 +23,7 @@ public partial class MainView
         try
         {
             if (n == "Modelling Mode") { ToggleModelling(); return; }
-            if (n is "Extrude" or "Make Edge or Triangle" or "Select Linked" or "Deselect") { ModelCommand(n); return; }
+            if (n is "Extrude" or "Duplicate and Move" or "Make Edge or Triangle" or "Select Linked" or "Deselect") { ModelCommand(n); return; }
             if (ModellingMode && (MotionOnly(n) || n is "Key" or "Play" or "Prev" or "Next" or "Stretch Interval"
                 or "Copy Pose" or "Paste Pose" or "Mirror Pose" or "Paste Mirrored Pose" or BakeRagdollCommand)) return;
             if (n == "Generate Automatic Muscles…") await OpenMuscleWindow();
@@ -41,7 +41,12 @@ public partial class MainView
                 }
                 else return;
             }
-            else if (filters.Contains(n)) filter = n;
+            else if (filters.Contains(n))
+            {
+                var previous = filter;
+                filter = n;
+                if (ModellingMode && filter != filters[0]) SelectComponents(previous);
+            }
             else if (layouts.Contains(n)) LayoutViews(1 << Array.IndexOf(layouts, n));
             else if (skins.Contains(n)) onion = Array.IndexOf(skins, n);
             else if (n == "Onion Keys")

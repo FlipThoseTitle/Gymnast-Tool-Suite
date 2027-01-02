@@ -229,8 +229,14 @@ public partial class MainView
     void SolvePose(Model m, Dictionary<string,V> pose, Dictionary<string,V>? before, Element? pivot = null, bool editing = false) =>
         PoseConstraints.Solve(m,pose,before,scene.Ground ? Contacts(m) : null,barriers.GetValueOrDefault(m),pivot,editing);
 
-    internal void ClampEdit(Model m, Dictionary<Element,V>? initial = null, Element? edited = null)
+    internal void ClampEdit(Model m, Dictionary<Element,V>? initial = null, Element? edited = null,
+        HashSet<Element>? targets = null, V direction = default)
     {
+        if (ModellingMode && initial != null)
+        {
+            ClampGeometry(m,initial,edited,targets,direction);
+            return;
+        }
         if (barriers.TryGetValue(m,out var world))
         {
             var pose = m.Positions();
@@ -246,6 +252,62 @@ public partial class MainView
             if (n.Point && (n==edited || initial!=null && initial.TryGetValue(n,out var old) && old!=n.Position)
                 && contacts.Contains(n.Name) && n.Position.Y < Floor.Height(n))
                 n.Set("Y", Floor.Height(n));
+    }
+
+    // Resolve the entire edited shape together. Clamping each vertex
+    // independently would flatten a sloped edge or triangle on contact.
+    void ClampGeometry(Model m, Dictionary<Element,V> initial, Element? edited, HashSet<Element>? targets, V direction)
+    {
+        var group = initial.Where(pair => pair.Key == edited || pair.Key.Position != pair.Value ||
+            targets?.Contains(pair.Key) == true && (pair.Key.IsBlock || tool is "Rotate" or "Scale"))
+            .Select(pair => pair.Key).ToArray();
+        if (group.Length == 0) return;
+        var mobile = group.Select(n => n.Name).ToHashSet();
+        var pose = m.Positions();
+        void Ground()
+        {
+            if (!scene.Ground) return;
+            float lift = 0;
+            var contacts = Contacts(m);
+            foreach (var n in group)
+                if (contacts.Contains(n.Name) && n.Type != "CenterOfMass")
+                    lift = Math.Max(lift,Floor.Height(n)-pose[n.Name].Y);
+            // The lower sphere of a tapered capsule can reach the floor
+            // before either endpoint of its supporting edge.
+            var index = m.Index();
+            foreach (var cap in m.Items.Where(n => n.Type == "Capsule" && Floor.Enabled(n)))
+            {
+                if (!index.TryGetValue(cap["Edge"],out var edge) || !Floor.Enabled(edge)) continue;
+                var a = edge["End1"];
+                var b = edge["End2"];
+                bool moveA = mobile.Contains(a), moveB = mobile.Contains(b);
+                if (!moveA && !moveB) continue;
+                // A trimmed end travels only a fraction of the displacement
+                // when just one of the supporting vertices can move.
+                void Limit(float t,float radius)
+                {
+                    float weight = (moveA ? 1-t : 0) + (moveB ? t : 0);
+                    if (weight > .00001f)
+                        lift = Math.Max(lift,(radius-V.Lerp(pose[a],pose[b],t).Y)/weight);
+                }
+                float r = cap.F("Radius1",3);
+                Limit(cap.F("Margin1"),r);
+                Limit(1-cap.F("Margin2"),cap.F("Radius2",r));
+            }
+            if (lift > 0)
+                foreach (var name in mobile) pose[name] += V.UnitY*lift;
+        }
+        Ground();
+        if (barriers.TryGetValue(m,out var world))
+        {
+            var start = initial.ToDictionary(p => p.Key.Name,p => p.Value);
+            int? axis = direction == V.UnitX ? 0 : direction == V.UnitY ? 1 : direction == V.UnitZ ? 2 : null;
+            world.Resolve(pose,start,mobile.Contains,translationAxis:axis,rigidGroup:true);
+            Ground();
+        }
+        foreach (var n in group)
+            if (n.Position != pose[n.Name]) n.Position = pose[n.Name];
+        m.Apply();
     }
 
     internal void PlaceBlock(Model owner,Element cube)
@@ -300,7 +362,7 @@ public partial class MainView
     {
         if (tweenPreview != null && m == model) return tweenPreview;
         if (trailPose != null && m == TrailModel) return trailPose;
-        if (MusclePreviewOpen) return m.Positions();
+        if (MusclePreviewOpen || ModellingMode) return m.Positions();
         if (simulations.TryGetValue(m,out var sim) && sim.Display.Count != 0) return sim.Display;
         var pose = sampled.TryGetValue(m,out var values) ? values : m.Positions();
         var cache = predictions.GetValueOrDefault(m);

@@ -209,7 +209,9 @@ public partial class MainView : UserControl
         sampled.Clear();
         renderIndexes.Clear();
         RefreshFollow();
-        ModelStatus();
+        ModelHint.Text = LiveTransform?.Guidance ?? (ModellingMode && tool == "Select"
+            ? $"1 Nodes   2 Edges   3 Faces   ·   {selected.Count} selected   ·   G Move   R Rotate   S Scale   E Extrude   F Fill"
+            : null);
         bool Active(string n) => n == "Modelling Mode" && ModellingMode || n == "Auto Physics" && AutoOpen || n == "Onion Keys" && onionKeysOnly || n == "Follow" && followTarget != null || filter == n || show.Contains(n) || tool == n || skins[onion] == n || layouts[windows / 2] == n || n == "Onion Skin" && onion != 0;
         foreach (var (n, b) in buttons) b.Classes.Set("active", Active(n));
         foreach (var (n, b) in checks) b.IsChecked = Active(n);
@@ -428,6 +430,7 @@ public partial class MainView : UserControl
     void ReleaseShortcut(object? sender, KeyEventArgs e)
     {
         toggleKeysDown.Remove(e.Key);
+        UpdatePrecision(e,false);
         if (e.Key != Key.Space || !spaceDown) return;
         spaceDown = false;
         // Buttons also handle Space on release, even if we consumed the press.

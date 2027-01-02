@@ -17,7 +17,7 @@ public partial class MainView
         return layer;
     }
 
-    internal void Create(string command, V? location = null, V right = default, V up = default)
+    internal void Create(string command, V? location = null, V right = default, V up = default, Element[]? components = null)
     {
         var mode = command switch
         {
@@ -45,10 +45,10 @@ public partial class MainView
             Refresh();
             return;
         }
-        var nodes = mode == ConnectionMode.Skeleton ? part.Nodes.Where(e => e.Type == "Node").ToArray()
+        var nodes = components ?? (mode == ConnectionMode.Skeleton ? part.Nodes.Where(e => e.Type == "Node").ToArray()
             : type is "Edge" or "Muscle" ? selected.Where(e => e.Type == "Node").ToArray()
             : model.Items.Where(e => selected.Contains(e) && (e.Type == "Node" ||
-                type == "CenterOfMass" && e.Type == "MacroNode")).ToArray();
+                type == "CenterOfMass" && e.Type == "MacroNode")).ToArray());
         if (type == "CenterOfMass" && part.Items.FirstOrDefault(e => e.Type == type) is { } existing)
         {
             show.Add("Center of Mass");

@@ -63,9 +63,10 @@ public partial class MainView
         var next = m == model ? scene.Models[Math.Min(index, scene.Models.Count - 1)] : model;
         ResetPhysics(); SetActive(next, next.Parts[0]);
     }
-    internal void SelectGroup(Model m, IEnumerable<Element> items, bool extend = false, bool sections = false)
+    internal void SelectGroup(Model m, IEnumerable<Element> items, bool extend = false, bool sections = false, string? previousFilter = null)
     {
         var before = sections ? null : CaptureSelection();
+        if (before != null && previousFilter != null) before = before with { ModelFilter = previousFilter };
         if (!sections) selectedSections.Clear();
         if (!extend || model != m) selected.Clear();
         selectedSources.Clear(); modelSelected = false; chain.Clear(); joint = null; model = m;

@@ -71,8 +71,8 @@ public partial class MainView
             if (scene.Save() != before) PushUndo(before,selection);
             return true;
         }
-        var original = SceneData.Read(before).Models[scene.Models.IndexOf(owner)].Index();
-        foreach (var node in initial.Keys)
+        var original = SceneData.FromSnapshot(before).Models[scene.Models.IndexOf(owner)].Index();
+        foreach (var node in initial.Keys.Concat(selected.Where(e => e.Type == "Capsule")))
         {
             var saved = original[node.Name];
             node.A = saved.A;
@@ -83,26 +83,24 @@ public partial class MainView
     }
 
     internal void ShowInvalidLink() =>
-        ModelHint.Text = "Move cancelled. Connected nodes must be separated by a finite distance.";
-
-    void ModelStatus()
-    {
-        ModelHint.Text = null;
-        if (!ModellingMode) return;
-        if (tool == "Extrude" && (chain.Count != 1 || selected.Count != 1 || !selected.Contains(chain[0])))
-        {
-            tool = "Select";
-            chain.Clear();
-        }
-    }
+        ModelHint.Text = "Edit cancelled. Keep links separated and triangles non-collinear.";
 
     bool ModelShortcut(KeyEventArgs e)
     {
+        if (ModellingMode && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Control &&
+            e.Key is Key.NumPad1 or Key.NumPad3 or Key.NumPad5 or Key.NumPad7 or Key.Decimal or Key.OemPeriod)
+        {
+            e.Handled = true;
+            if (toggleKeysDown.Add(e.Key))
+                (cameras.Take(windows).FirstOrDefault(c => c.IsPointerOver) ?? PreviewCamera ?? cameras[0])
+                    .ModelView(e.Key,e.KeyModifiers == KeyModifiers.Control);
+            return true;
+        }
         string? command = (e.KeyModifiers,e.Key) switch
         {
             (KeyModifiers.None,Key.Tab) => "Modelling Mode",
             _ when !ModellingMode => null,
-            (KeyModifiers.Shift,Key.D) => "Duplicate",
+            (KeyModifiers.Shift,Key.D) => "Duplicate and Move",
             (KeyModifiers.None,Key.G) => "Move",
             (KeyModifiers.None,Key.R) => "Rotate",
             (KeyModifiers.None,Key.S) => "Scale",
@@ -112,21 +110,41 @@ public partial class MainView
             (KeyModifiers.None,Key.A) => "Select All",
             (KeyModifiers.Alt,Key.A) => "Deselect",
             (KeyModifiers.None,Key.X) => "Delete",
-            (KeyModifiers.None,Key.D0 or Key.NumPad0) => filters[0],
-            (KeyModifiers.None,Key.D1 or Key.NumPad1) => filters[1],
-            (KeyModifiers.None,Key.D2 or Key.NumPad2) => filters[2],
-            (KeyModifiers.None,Key.D3 or Key.NumPad3) => filters[3],
-            (KeyModifiers.None,Key.OemPeriod) => "Fit",
+            (KeyModifiers.None,Key.D0) => filters[0],
+            (KeyModifiers.None,Key.D1) => filters[1],
+            (KeyModifiers.None,Key.D2) => filters[2],
+            (KeyModifiers.None,Key.D3) => filters[3],
+            (KeyModifiers.None,Key.Home) => "Fit",
+            (KeyModifiers.Control,Key.L) => "Select Linked",
+            (KeyModifiers.Control,Key.I) => "Invert Selection",
             _ => null
         };
         if (command == null) return false;
         e.Handled = true;
         if (!toggleKeysDown.Add(e.Key) || cameras.Any(c => c.BusyEditing)) return true;
         if (ControlHistory.IsVisible) ShowShortcut(e);
-        if (command is "Duplicate" or "Delete" && selected.Count == 0) return true;
-        if (command is "Move" or "Rotate" or "Scale") StartTransform(command);
+        if (command is "Duplicate and Move" or "Delete" && selected.Count == 0) return true;
+        if (command == "Invert Selection") SelectGroup(model,model.Items.Where(n => Allows(n) && !selected.Contains(n)).ToArray());
+        else if (command is "Move" or "Rotate" or "Scale") StartTransform(command);
         else Run(command);
         return true;
+    }
+
+    // Convert the selection through its vertices. Only include complete
+    // edges/faces, never every neighbour of a single selected vertex.
+    void SelectComponents(string previous)
+    {
+        tool = "Select";
+        chain.Clear();
+        if (selected.Count == 0) return;
+        var names = model.Vertices(selected).Select(n => n.Name).ToHashSet();
+        var next = model.Items.Where(Allows).Where(n => n.Type switch
+        {
+            "Edge" => names.Contains(n["End1"]) && names.Contains(n["End2"]),
+            "Triangle" => names.Contains(n["Node1"]) && names.Contains(n["Node2"]) && names.Contains(n["Node3"]),
+            _ => names.Contains(n.Name)
+        }).ToArray();
+        SelectGroup(model,next,previousFilter:previous);
     }
 
     void ModelCommand(string command)
@@ -139,27 +157,43 @@ public partial class MainView
         if (command == "Deselect") { SelectGroup(model,[]); return; }
         if (command == "Select Linked")
         {
-            var linked = Modelling.Linked(model,selected);
+            var linked = Modelling.Linked(model,selected).Where(Allows).ToArray();
             if (linked.Length == 0) { ModelHint.Text = "Select part of a rig first."; return; }
             SelectGroup(model,linked);
             return;
         }
         var nodes = selected.ToArray();
-        if (command == "Extrude")
+        if (command is "Extrude" or "Duplicate and Move")
         {
-            if (nodes.Length != 1 || nodes[0].Type != "Node" || part.Anchor != null)
+            BeginPlacement(command == "Extrude");
+            return;
+        }
+        if (nodes.Length is 2 or 3 or 4 && nodes.All(n => n.Type == "Edge"))
+        {
+            var corners = model.Vertices(nodes);
+            if (corners.Count is 3 or 4 && corners.Count <= nodes.Length+1) nodes = corners.ToArray();
+        }
+        if (nodes.Length == 4 && nodes.All(n => n.Type == "Node"))
+        {
+            var faces = Modelling.FillQuad(model,nodes);
+            if (faces.Length == 0)
             {
-                ModelHint.Text = "Select one ordinary node on an unattached layer to extrude.";
+                ModelHint.Text = "Choose four coplanar corners of an empty convex region.";
                 return;
             }
-            tool = "Extrude";
-            chain.Add(nodes[0]);
-            Draw();
+            Record();
+            part = XmlTarget();
+            part.Items.AddRange(faces);
+            selected = [.. faces];
+            selectedSections.Clear(); selectedSources.Clear(); modelSelected = false; joint = null;
+            show.Add("Triangle");
+            if (filter != filters[0]) filter = filters[3];
+            Refresh();
             return;
         }
         if (nodes.Length is not (2 or 3) || nodes.Any(n => n.Type != "Node"))
         {
-            ModelHint.Text = "Select two nodes for an edge or three for a triangle.";
+            ModelHint.Text = "Select two nodes for an edge or three or four corners for a face.";
             return;
         }
         var span = nodes[1].Position - nodes[0].Position;
@@ -170,27 +204,63 @@ public partial class MainView
             return;
         }
         int count = part.Items.Count;
-        Create(nodes.Length == 2 ? "Create Edges" : "Create Triangle");
+        Create(nodes.Length == 2 ? "Create Edges" : "Create Triangle",components:nodes);
+        if (part.Items.Count > count && filter != filters[0])
+        {
+            filter = nodes.Length == 2 ? filters[2] : filters[3];
+            Draw();
+        }
         if (part.Items.Count == count) ModelHint.Text = "That connection already exists.";
     }
 
-    internal void PlaceExtrusion(V point)
+    internal sealed record Placement(Modelling.Geometry Geometry, string Before, SelectionState Selection,
+        HashSet<string> Visibility, int PartCount);
+
+    void BeginPlacement(bool extrude)
     {
-        if (!ModellingMode || tool != "Extrude" || chain.Count != 1 || !part.Items.Contains(chain[0])) return;
-        if (scene.Ground) point.Y = Math.Max(0,point.Y);
-        if (!float.IsFinite(V.DistanceSquared(point,chain[0].Position)) || V.DistanceSquared(point,chain[0].Position) < 1e-8f)
+        var source = selected.Where(n => n.Type != "CenterOfMass").ToArray();
+        var vertices = model.Vertices(source);
+        if (vertices.Count == 0 || extrude && (source.Any(n => n.Type is not ("Node" or "Edge" or "Triangle")) ||
+            vertices.Any(n => n.Type != "Node")))
         {
-            ModelHint.Text = "Click away from the starting node. Esc cancels.";
+            ModelHint.Text = extrude ? "Select nodes, edges or triangle faces to extrude." : "Select geometry to duplicate.";
             return;
         }
-        var (node,edge) = Modelling.Extrude(model,chain[0],point);
-        Record();
-        part.Items.AddRange([node,edge]);
-        show.UnionWith(["Nodes","Edges"]);
-        selected = [node];
+        if (part.Anchor != null && vertices.Any(n => !n.IsBlock))
+        {
+            ModelHint.Text = "Choose an unattached layer for new geometry.";
+            return;
+        }
+
+        var geometry = Modelling.BeginGeometry(model,source,extrude);
+        var pending = new Placement(geometry,scene.Save(),CaptureSelection(),new(show),model.Parts.Count);
+        var xml = geometry.Items.Any(n => !n.IsBlock) ? XmlTarget() : null;
+        foreach (var item in geometry.Items)
+        {
+            if (item.IsBlock) part = AddPrimitive(item);
+            else xml!.Items.Add(item);
+        }
+        if (xml != null) part = xml;
+        if (extrude)
+        {
+            show.UnionWith(["Nodes","Edges"]);
+            if (geometry.Items.Any(n => n.Type == "Triangle")) show.Add("Triangle");
+        }
+        selected = [.. geometry.Selection];
+        selectedSources.Clear();
+        selectedSections.Clear();
+        modelSelected = false;
         joint = null;
-        chain.Clear();
-        tool = "Select";
-        Refresh();
+        ResetPhysics();
+        StartTransform("Move",pending);
+    }
+
+    void DiscardPlacement(Placement pending)
+    {
+        var added = pending.Geometry.Items.ToHashSet();
+        model.Parts.RemoveRange(pending.PartCount,model.Parts.Count-pending.PartCount);
+        foreach (var layer in model.Parts) layer.Items.RemoveAll(added.Contains);
+        show = pending.Visibility;
+        RestoreSelection(pending.Selection);
     }
 }

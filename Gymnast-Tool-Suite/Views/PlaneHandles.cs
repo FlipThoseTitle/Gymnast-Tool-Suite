@@ -4,17 +4,21 @@ namespace Gymnast_Tool_Suite.Views;
 
 internal partial class Viewport
 {
-    // The color denotes the excluded axis. Keep the projected hit area in
-    // logical pixels so zooming never makes a handle too small to grab.
-    readonly record struct PlaneHandle(Point Center, Vector U, Vector W, V Normal, V Signs)
+    // Render and pick the same projected quadrilateral, including perspective foreshortening.
+    readonly record struct PlaneHandle(Point A, Point B, Point C, Point D, V Normal, V Signs)
     {
-        static double Cross(Vector a, Vector b) => a.X*b.Y-a.Y*b.X;
+        static double Side(Point a, Point b, Point p) =>
+            (b.X-a.X)*(p.Y-a.Y) - (b.Y-a.Y)*(p.X-a.X);
         internal bool Contains(Point p)
         {
-            Vector d = p-Center;
-            double area = Abs(Cross(U,W));
-            return Abs(Cross(d,W)) <= area+2*W.Length && Abs(Cross(U,d)) <= area+2*U.Length;
+            double sign = Sign(Side(A,B,C));
+            return sign*Side(A,B,p)>=0 && sign*Side(B,C,p)>=0 &&
+                   sign*Side(C,D,p)>=0 && sign*Side(D,A,p)>=0;
         }
+        internal bool Visible(Point pivot) =>
+            Abs(Side(A,B,C)) >= 35 && Abs(Side(C,D,A)) >= 35 &&
+            !Contains(pivot) && Distance(pivot,A,B)>9 && Distance(pivot,B,C)>9 &&
+            Distance(pivot,C,D)>9 && Distance(pivot,D,A)>9;
     }
 
     readonly List<PlaneHandle> planes = [];
@@ -22,49 +26,25 @@ internal partial class Viewport
 
     void DrawPlanes(DrawingContext c, V origin, V[] basis)
     {
-        var p = P(origin);
-        var view = ortho ? Forward : V.Normalize(origin-center+Forward*(float)(H*1.45/zoom));
-        Span<Point> tips = stackalloc Point[3];
-        for (int i=0;i<3;i++) tips[i] = P(origin+basis[i]*(65/Scale(origin)));
+        float unit = 1/Scale(origin);
         for (int i=0;i<3;i++)
         {
             var normal = basis[i];
-            if (Abs(V.Dot(normal,view)) < .18f) continue;
-            int first = (i+1)%3, second = (i+2)%3;
-            Vector u = tips[first]-p, v = tips[second]-p;
-            if (u.Length < 8 || v.Length < 8) continue;
-            u /= u.Length; v /= v.Length;
-            // Prefer the positive quadrant. Orbiting can put the third arrow
-            // or another square there, so try the other quadrants as needed.
-            PlaneHandle handle = default;
-            double best = 0;
-            for (int q=0;q<4;q++)
-            {
-                int su = q is 1 or 2 ? -1 : 1, sv = q is 1 or 3 ? -1 : 1;
-                var diagonal = u*su+v*sv;
-                if (diagonal.Length < .4) continue;
-                var location = p+diagonal*(27/diagonal.Length);
-                double clearance = 15;
-                foreach (var tip in tips) clearance = Min(clearance,Distance(location,p,tip));
-                foreach (var other in planes)
-                    clearance = Min(clearance,((Vector)(other.Center-location)).Length-9);
-                if (clearance <= best) continue;
-                best = clearance;
-                handle = new(location,u*7.5,v*7.5,normal,basis[first]*su+basis[second]*sv);
-                if (best >= 15) break;
-            }
-            if (best < 10) continue;
+            var u = basis[(i+1)%3];
+            var v = basis[(i+2)%3];
+            Point Corner(float x,float y) => P(origin + (u*x + v*y)*unit);
+            var handle = new PlaneHandle(Corner(16,16),Corner(31,16),Corner(31,31),Corner(16,31),normal,u+v);
+            if (!handle.Visible(P(origin))) continue;
             planes.Add(handle);
             bool active = (drag || MovingPreview ? plane : hoverPlane).Normal == normal;
             var color = active ? gold : colors[i];
-            var a = handle.Center-handle.U-handle.W;
             var path = new StreamGeometry();
             using (var g = path.Open())
             {
-                g.BeginFigure(a,true);
-                g.LineTo(a+handle.U*2);
-                g.LineTo(a+handle.U*2+handle.W*2);
-                g.LineTo(a+handle.W*2);
+                g.BeginFigure(handle.A,true);
+                g.LineTo(handle.B);
+                g.LineTo(handle.C);
+                g.LineTo(handle.D);
                 g.EndFigure(true);
             }
             using (c.PushOpacity(active ? .85 : .48)) c.DrawGeometry(color,null,path);
@@ -72,24 +52,47 @@ internal partial class Viewport
         }
     }
 
-    // Intersect both pointer rays with the plane through the original pivot.
-    // Subtracting the first hit keeps the object from snapping on mouse-down.
+    // Project a line through the pivot. In perspective the depth component
+    // also changes the screen coordinates of an off-centre point.
+    Vector AxisProjection(V origin,V direction)
+    {
+        Vector tangent = new(V.Dot(direction,Right),-V.Dot(direction,Up));
+        if (ortho) return tangent;
+        Vector offset = P(origin) - new Point(W/2,H/2);
+        return tangent - offset*(V.Dot(direction,Forward)/(H*1.45));
+    }
+
+    V AxisDelta(V origin,V direction,Vector motion)
+    {
+        var line = AxisProjection(origin,direction);
+        if (line.Length < .03) return direction * (float)(-motion.Y/Scale(origin));
+        double distance = (motion.X*line.X+motion.Y*line.Y)/(line.X*line.X+line.Y*line.Y);
+        // Invert the perspective divide, staying on this side of the vanishing point.
+        double divisor = ortho ? 1 : Max(.05,1-distance*V.Dot(direction,Forward)/(H*1.45));
+        return direction * (float)(distance/(divisor*Scale(origin)));
+    }
+
+    // Intersect the pointer rays with the original plane. Stop at the
+    // horizon instead of flipping the selection behind the camera.
     V PlaneDelta(Point at)
     {
         var normal = plane.Normal;
         var eye = center-Forward*(float)(H*1.45/zoom);
+        float facing = V.Dot(ortho ? Forward : V.Normalize(pivot-eye),normal);
         V HitPlane(Point point)
         {
             var onScreen = World(point,pivot);
             var ray = ortho ? Forward : V.Normalize(onScreen-eye);
             float divisor = V.Dot(ray,normal);
-            if (Abs(divisor)<.05f) divisor=MathF.CopySign(.05f,divisor);
+            if (divisor*Sign(facing) < .05f) return new V(float.NaN);
             var delta = onScreen-pivot;
             return delta-ray*(V.Dot(delta,normal)/divisor);
         }
         var motion = HitPlane(at)-HitPlane(down);
-        return motion-normal*V.Dot(motion,normal);
+        if (!float.IsFinite(motion.LengthSquared())) return lastPlaneDelta;
+        return lastPlaneDelta = motion-normal*V.Dot(motion,normal);
     }
+    V lastPlaneDelta;
 
     V PlaneScale(Point at)
     {

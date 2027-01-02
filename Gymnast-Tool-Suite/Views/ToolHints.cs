@@ -20,8 +20,8 @@ internal static class Hints
         var (title,detail) = name switch
         {
             "Modelling Mode" => ("Modelling Mode (Tab)", "Reshape the model and update rest lengths without recording pose keys. Press Tab again to return to animation."),
-            "Extrude" => ("Extrude (E)", "Select one node, then click to place a new node and connecting edge. Esc cancels."),
-            "Make Edge or Triangle" => ("Make Edge or Triangle (F)", "Select two nodes for an edge or three for a triangle."),
+            "Extrude" => ("Extrude (E)", "Faces follow their normal. Type a distance or move the mouse. X, Y or Z locks an axis. C clears constraints. Enter confirms. Esc cancels."),
+            "Make Edge or Triangle" => ("Fill (F)", "Select two nodes for an edge, three for a triangle or four convex coplanar corners for two triangles."),
             "Select Linked" => ("Select Linked (L)", "Expand the selection along edges and triangles, including their capsules."),
             "Select" => ("Select (Q)", "Click an object or drag a box around several. Shift-click to add or remove one."),
             "Move" => ("Move (W)", "Drag an arrow to move along one axis. Drag the center to move freely."),
@@ -87,12 +87,14 @@ internal static class Hints
             "Node" or "Edge" or "Muscle" => title[..title.LastIndexOf('(')].TrimEnd(),
             "Free Selection" => title + " (0)",
             "Nodes Only" => title + " (1)",
-            "Edges Only" => title + " (2)",
-            "Figures Only" => title + " (3)",
+            "Edges Only" => "Select Edges (2)",
+            "Figures Only" => "Select Triangle Faces (3)",
             _ => title
         };
+        if (modelling && name is "Nodes Only" or "Edges Only" or "Figures Only")
+            detail = "Switch between nodes, edges and triangle faces with 1, 2 and 3. Press 0 to select any element.";
         if (modelling && name is "Move" or "Rotate" or "Scale")
-            detail += " Press the shortcut to follow the mouse. X, Y or Z locks an axis. Left-click confirms. Right-click or Esc cancels.";
+            detail += " Type a value or move the mouse. X/Y/Z locks an axis. Ctrl snaps and Shift slows movement. Enter confirms. Esc cancels.";
         Set(control,title,detail);
         ToolTip.SetShowOnDisabled(control,true);
     }

@@ -13,7 +13,22 @@ public partial class MainView
     static readonly string[] layouts = ["1 Window", "2 Windows", "4 Windows"];
     static readonly string[] filters = ["Free Selection", "Nodes Only", "Edges Only", "Figures Only"];
     internal string filter = filters[0];
-    internal bool Allows(Element e) => filter == filters[0] || filter == e.Section + " Only" || e.IsBlock && filter == "Figures Only";
+    internal bool Allows(Element e)
+    {
+        if (!ModellingMode) return filter == filters[0] || filter == e.Section + " Only" || e.IsBlock && filter == "Figures Only";
+        if (e.F("Visible",1) == 0 || !e.IsBlock && !show.Contains(e.Type switch
+            {
+                "Node" or "MacroNode" => "Nodes", "CenterOfMass" => "Center of Mass",
+                "Edge" => "Edges", "Muscle" => "Muscles", _ => e.Type
+            })) return false;
+        return filter switch
+        {
+            "Nodes Only" => e.Type == "Node",
+            "Edges Only" => e.Type == "Edge",
+            "Figures Only" => e.Type == "Triangle",
+            _ => true
+        };
+    }
     static readonly string[] toggles = ["Nodes", "Edges", "Muscles", "Triangle", "Capsule", "-", "Center of Mass", "Trajectory Path", "Trajectory Edit", "Angular Momentum", "Onion Skin", "Grid", "Origin Axis", "-", "Silhouette Mode", "Shadow", "-", "Show Control"];
     static Control? MenuIcon(string name)
     {
